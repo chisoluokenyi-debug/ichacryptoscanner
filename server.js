@@ -257,5 +257,70 @@ app.post("/api/paper/trade", async (req,res) => {
   } catch(e) { res.status(500).json({error:e.message||"Paper trade simulation failed."}); }
 });
 
+
+const AUTO_SCAN_INTERVAL_MS = 5 * 60 * 1000;
+let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, opportunities:[] };
+async function executeAutoPaperBTC() {
+  if (!paperAccount) return { skipped:"Paper account is not initialized." };
+  const {markets,errors}=await getPaperMarkets("BTCUSDT");
+  const routes=[];
+  const fee=paperAccount.feePercentPerSide;
+  for(const buy of markets) for(const sell of markets){
+    if(buy.exchange===sell.exchange) continue;
+    const spend=Math.min(5,(paperAccount.cash[buy.exchange]||0)/(1+fee/100));
+    const availableCoin=paperAccount.coin[sell.exchange]||0;
+    if(spend<=0||availableCoin<=0) continue;
+    const bought=depthQuote(buy.asks,spend);
+    if(!bought.filled||bought.base<=0||bought.base>availableCoin) continue;
+    const sold=depthSell(sell.bids,bought.base);
+    if(!sold.filled) continue;
+    const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
+    const pnl=sold.quote-sellFee-bought.quote-buyFee;
+    routes.push({buy,sell,bought,sold,buyFee,sellFee,pnl});
+  }
+  routes.sort((a,b)=>b.pnl-a.pnl);
+  const best=routes[0];
+  if(!best||best.pnl<=0) return {skipped:"No positive, fully fillable BTC route after fees.",errors};
+  const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
+  paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
+  paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
+  paperAccount.coin[sell.exchange]-=quantity;
+  paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee;
+  paperAccount.realizedPnl+=pnl;
+  const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netPercent:pnl/bought.quote*100,automatic:true};
+  paperAccount.trades.unshift(trade);
+  paperAuto.lastTrade=trade;
+  return {trade};
+}
+async function runAutomaticCycle() {
+  if(!paperAuto.enabled||paperAuto.running) return;
+  paperAuto.running=true;
+  try {
+    const results=await pool(PAIRS,8,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
+    paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
+    paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
+    const btc=results.find(r=>r.symbol==="BTCUSDT");
+    if(btc?.best?.net>0) await executeAutoPaperBTC();
+    paperAuto.lastError=null;
+  } catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
+  finally{paperAuto.running=false;}
+}
+let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
+autoTimer.unref?.();
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only."}));
+app.post("/api/paper/auto/start",async(_req,res)=>{
+  if(!paperAccount){
+    const {markets,errors}=await getPaperMarkets("BTCUSDT");
+    if(markets.length<2)return res.status(503).json({error:"Cannot start: fewer than two exchange books are available.",details:errors});
+    const perSide=50/(markets.length*2),cash={},coin={};
+    for(const m of markets){cash[m.exchange]=perSide;coin[m.exchange]=perSide/((m.bid+m.ask)/2);}
+    paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:50,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:0.1,activeExchanges:markets.map(m=>m.exchange)};
+  }
+  paperAuto.enabled=true;paperAuto.lastError=null;
+  runAutomaticCycle();
+  res.set("Cache-Control","no-store").json({ok:true,...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000});
+});
+app.post("/api/paper/auto/stop",(_req,res)=>{paperAuto.enabled=false;res.set("Cache-Control","no-store").json({ok:true,...paperAuto});});
+
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
 app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT));
