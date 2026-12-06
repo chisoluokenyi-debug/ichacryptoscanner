@@ -184,5 +184,69 @@ app.get("/api/scan-all", async (req,res) => {
     notice:"Ranked read-only estimates from visible order-book depth. Binance requests are serialized and rate-limited to reduce repeat IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
   });
 });
+
+let paperAccount = null;
+async function getPaperMarkets(symbol) {
+  const settled = await Promise.allSettled([binance(symbol), bybit(symbol)]);
+  const markets = settled.filter(x => x.status === "fulfilled").map(x => x.value);
+  const errors = settled.filter(x => x.status === "rejected").map(x => x.reason?.message || "Market unavailable");
+  return { markets, errors };
+}
+function paperSnapshot() {
+  if (!paperAccount) return { initialized:false, message:"Start a new $50 paper test to initialize virtual balances." };
+  return {
+    initialized:true, mode:"PAPER ONLY", symbol:paperAccount.symbol,
+    buyExchange:"Binance", sellExchange:"Bybit",
+    cash:paperAccount.cash, coin:paperAccount.coin,
+    initialCapital:paperAccount.initialCapital, realizedPnl:paperAccount.realizedPnl,
+    trades:paperAccount.trades, startedAt:paperAccount.startedAt,
+    note:"Virtual balances only. This account is in server memory and resets if the service restarts."
+  };
+}
+app.get("/api/paper/state", (_req,res) => res.set("Cache-Control","no-store").json(paperSnapshot()));
+app.post("/api/paper/reset", async (req,res) => {
+  try {
+    const fee=Number(req.body?.feePercentPerSide ?? 0.1);
+    if(!Number.isFinite(fee)||fee<0||fee>2) return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
+    const {markets,errors}=await getPaperMarkets("BTCUSDT");
+    const b=markets.find(m=>m.exchange==="Bybit");
+    if(!b) return res.status(503).json({error:"Cannot initialize paper BTC inventory because Bybit order-book data is unavailable.",details:errors});
+    const mid=(b.bid+b.ask)/2;
+    paperAccount={symbol:"BTCUSDT",cash:{Binance:25,Bybit:0},coin:{Binance:0,Bybit:25/mid},initialCapital:50,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:fee};
+    res.set("Cache-Control","no-store").json(paperSnapshot());
+  } catch(e) { res.status(500).json({error:e.message||"Could not initialize paper account."}); }
+});
+app.post("/api/paper/trade", async (req,res) => {
+  try {
+    if(!paperAccount) return res.status(409).json({error:"Start a new paper test first."});
+    const budget=Number(req.body?.budget);
+    const fee=Number(req.body?.feePercentPerSide ?? paperAccount.feePercentPerSide);
+    if(!Number.isFinite(budget)||budget<5||budget>25) return res.status(400).json({error:"Paper trade size must be between 5 and 25 USDT."});
+    if(!Number.isFinite(fee)||fee<0||fee>2) return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
+    const {markets,errors}=await getPaperMarkets("BTCUSDT");
+    const buy=markets.find(m=>m.exchange==="Binance"), sell=markets.find(m=>m.exchange==="Bybit");
+    if(!buy||!sell) return res.status(503).json({error:"Both Binance and Bybit books are required for this paper route.",details:errors});
+    const spend=Math.min(budget,paperAccount.cash.Binance/(1+fee/100));
+    const bought=depthQuote(buy.asks,spend);
+    if(!bought.filled||bought.base<=0) return res.status(409).json({error:"Not enough visible Binance ask depth to fill this simulated order."});
+    const quantity=bought.base;
+    if(quantity>paperAccount.coin.Bybit) return res.status(409).json({error:"Insufficient virtual BTC inventory on Bybit. Reset the paper account or use a smaller trade."});
+    const sold=depthSell(sell.bids,quantity);
+    if(!sold.filled) return res.status(409).json({error:"Not enough visible Bybit bid depth to fill this simulated sell."});
+    const buyFee=bought.quote*fee/100, sellFee=sold.quote*fee/100;
+    const buyTotal=bought.quote+buyFee, sellNet=sold.quote-sellFee;
+    const pnl=sellNet-buyTotal;
+    paperAccount.cash.Binance-=buyTotal;
+    paperAccount.coin.Binance+=quantity;
+    paperAccount.coin.Bybit-=quantity;
+    paperAccount.cash.Bybit+=sellNet;
+    paperAccount.realizedPnl+=pnl;
+    const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:"Binance",sell:"Bybit",quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netPercent:pnl/bought.quote*100};
+    paperAccount.trades.unshift(trade);
+    paperAccount.feePercentPerSide=fee;
+    res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),warning:"Simulation only. Assumes immediate fills at the sampled order-book depth; real orders can slip, partially fill or fail."});
+  } catch(e) { res.status(500).json({error:e.message||"Paper trade simulation failed."}); }
+});
+
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
 app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT));
