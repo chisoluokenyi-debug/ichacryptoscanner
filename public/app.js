@@ -1,99 +1,66 @@
 (() => {
   "use strict";
-  const byId = (id) => document.getElementById(id);
-  const money = (n) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(Number(n) || 0);
-  const price = (n) => Number(n) >= 100 ? money(n) : Number(n).toPrecision(7);
+  const $ = id => document.getElementById(id);
+  const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
+  const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
+  let busy = false;
 
+  function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
   function showError(message) {
-    const rows = byId("rows");
-    if (rows) rows.innerHTML = '<tr><td colspan="6" class="empty"></td></tr>';
-    const cell = rows && rows.querySelector("td");
-    if (cell) cell.textContent = message;
-    const notice = byId("notice");
-    if (notice) notice.textContent = "Scan failed. Check your connection and try again.";
+    const rows=$("rows"); if(rows) rows.innerHTML='<tr><td colspan="7" class="empty"></td></tr>';
+    const cell=rows&&rows.querySelector("td"); if(cell) cell.textContent=message;
+    setStatus("Scan failed. Check your connection and try again.");
   }
-
-  async function scan() {
-    const btn = byId("scan");
-    if (!btn) return;
-    btn.disabled = true;
-    btn.textContent = "Scanning…";
-    const rows = byId("rows");
-    if (rows) rows.innerHTML = '<tr><td colspan="6" class="empty">Connecting to exchange order books…</td></tr>';
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
+  function renderRows(items) {
+    const rows=$("rows"); if(!rows)return;
+    if(!items.length){rows.innerHTML='<tr><td colspan="7" class="empty">No fully fillable opportunities found. Try a smaller trade size or scan again later.</td></tr>';return;}
+    rows.innerHTML=items.map(()=>'<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join("");
+    [...rows.querySelectorAll("tr")].forEach((tr,i)=>{
+      const o=items[i], vals=[o.symbol.replace("USDT","/USDT"),o.buy,o.sell,price(o.buyPrice),price(o.sellPrice),money(o.fees),money(o.net)+" ("+Number(o.netPct).toFixed(3)+"%)"];
+      tr.querySelectorAll("td").forEach((td,j)=>{td.textContent=vals[j];if(j===6)td.className=Number(o.net)>0?"positive":"negative";});
+    });
+  }
+  async function scanAll() {
+    if(busy)return; busy=true;
+    const btn=$("scan"); if(btn){btn.disabled=true;btn.textContent="Scanning 60 coins…";}
+    renderRows([]);
+    const timeout=setTimeout(()=>{},120000);
     try {
-      const symbol = byId("symbol")?.value.trim().toUpperCase() || "BTCUSDT";
-      const budget = byId("budget")?.value || "100";
-      const fee = byId("fee")?.value || "0.10";
-      const params = new URLSearchParams({ symbol, budget, fee });
-      const response = await fetch("/api/scan?" + params.toString(), {
-        signal: controller.signal,
-        cache: "no-store",
-        headers: { "Accept": "application/json" }
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "The server could not complete the scan.");
-      byId("online").textContent = (data.markets?.length || 0) + "/3";
-      byId("count").textContent = data.opportunities?.length || 0;
-      byId("last").textContent = new Date(data.checkedAt || Date.now()).toLocaleTimeString();
-      byId("markets").innerHTML = (data.markets || []).map((m) =>
-        '<div class="market"><b></b><span></span></div>'
-      ).join("") || '<p class="muted">No exchange data returned.</p>';
-      [...byId("markets").querySelectorAll(".market")].forEach((el, i) => {
-        el.querySelector("b").textContent = data.markets[i].exchange;
-        el.querySelector("span").textContent = "Bid " + price(data.markets[i].bid) + " · Ask " + price(data.markets[i].ask);
-      });
-      const opportunities = data.opportunities || [];
-      if (rows) {
-        rows.innerHTML = opportunities.length ? opportunities.map(() =>
-          '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>'
-        ).join("") : '<tr><td colspan="6" class="empty">No fully fillable cross-exchange opportunities found for this size.</td></tr>';
-        [...rows.querySelectorAll("tr")].forEach((tr, i) => {
-          const o = opportunities[i];
-          if (!o) return;
-          const values = [o.buy, o.sell, price(o.buyPrice), price(o.sellPrice), money(o.fees), money(o.net) + " (" + Number(o.netPct).toFixed(3) + "%)"];
-          tr.querySelectorAll("td").forEach((td, j) => {
-            td.textContent = values[j];
-            if (j === 5) td.className = Number(o.net) >= 0 ? "positive" : "negative";
-          });
-        });
-      }
-      byId("notice").textContent = data.notice || "Read-only estimates only. Verify prices and fees before trading.";
-      if (data.errors?.length) byId("notice").textContent += " Exchange errors: " + data.errors.join("; ");
-    } catch (error) {
-      showError(error.name === "AbortError" ? "Scan timed out after 25 seconds. Try again." : (error.message || "Unable to scan. Please try again."));
-    } finally {
-      clearTimeout(timeout);
-      btn.disabled = false;
-      btn.textContent = "Scan markets";
-    }
+      const budget=$("budget")?.value||"100", fee=$("fee")?.value||"0.10";
+      const response=await fetch("/api/scan-all?"+new URLSearchParams({budget,fee}),{cache:"no-store",headers:{Accept:"application/json"}});
+      const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
+      $("online").textContent=(data.exchangesOnline||[]).length+"/3";
+      $("count").textContent=(data.profitable||0)+" profitable";
+      $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
+      renderRows(data.opportunities||[]);
+      const marketCounts={Binance:0,Bybit:0,OKX:0};
+      (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
+      $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
+      [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
+      let note=(data.notice||"Read-only estimates only.")+" Scanned "+data.scanned+" pairs; "+data.profitable+" positive after entered trading fees.";
+      if(data.binanceCooldownSeconds>0)note+=" Binance is cooling down for about "+Math.ceil(data.binanceCooldownSeconds/60)+" minute(s) after a rate limit; Bybit and OKX continue scanning.";
+      if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
+      setStatus(note);
+    } catch(e){showError(e.message||"Unable to scan markets.");}
+    finally {clearTimeout(timeout);busy=false;if(btn){btn.disabled=false;btn.textContent="Scan all 60 coins";}}
   }
-
-  window.ichaScan = scan;
-
-  function init() {
-    const btn = byId("scan");
-    if (!btn) return;
-    btn.addEventListener("click", (event) => {
-      event.preventDefault();
-      scan();
-    });
-    btn.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        scan();
-      }
-    });
-    const notice = byId("notice");
-    if (notice) notice.textContent = "Scanner ready. Tap Scan markets to fetch live public order books.";
+  async function scanSingle() {
+    const symbol=$("symbol")?.value.trim().toUpperCase()||"BTCUSDT";
+    const budget=$("budget")?.value||"100",fee=$("fee")?.value||"0.10";
+    const response=await fetch("/api/scan?"+new URLSearchParams({symbol,budget,fee}),{cache:"no-store"});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||"Scan failed.");
+    $("online").textContent=(data.markets||[]).length+"/3";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
+    renderRows((data.opportunities||[]).map(o=>({...o,symbol})));
+    $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
+    [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
+    setStatus(data.notice+" "+(data.errors||[]).join("; "));
   }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init, { once: true });
-  } else {
-    init();
+  function init(){
+    const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
+    const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
+    const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
+    setStatus("Scanner ready. Scan all 60 supported USDT pairs to rank the best estimated opportunities.");
   }
-  window.addEventListener("error", () => showError("The page script encountered an error. Reload this page and try again."));
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
+  window.addEventListener("error",()=>showError("Page script error. Reload and try again."));
 })();
