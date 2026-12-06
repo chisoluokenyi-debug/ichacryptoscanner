@@ -16,7 +16,7 @@ const PAIRS = [
 ];
 let binanceBlockedUntil = 0;
 
-async function fetchJson(url, timeoutMs = 8000) {
+async function fetchJson(url, timeoutMs = 5000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -27,7 +27,7 @@ async function fetchJson(url, timeoutMs = 8000) {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = body.msg || body.retMsg || body.message || response.statusText;
-      if (response.status === 418 || response.status === 429) {
+      if (url.includes("api.binance.com") && (response.status === 418 || response.status === 429)) {
         const match = String(detail).match(/banned until\s+(\d+)/i);
         binanceBlockedUntil = match ? Number(match[1]) : Date.now() + 15 * 60 * 1000;
       }
@@ -151,7 +151,7 @@ app.get("/api/scan-all", async (req,res) => {
   const requested=String(req.query.pairs||"").split(",").map(s=>s.trim().toUpperCase()).filter(Boolean);
   const symbols=requested.length?Array.from(new Set(requested)):PAIRS;
   if(symbols.length>60 || symbols.some(s=>!PAIRS.includes(s))) return res.status(400).json({error:"Choose up to 60 supported pairs from /api/pairs."});
-  const results=await pool(symbols,3,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
+  const results=await pool(symbols,12,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
   const ranked=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net);
   const allErrors=results.flatMap(r=>r.errors.map(e=>({symbol:r.symbol,exchange:e.exchange,message:e.message})));
   res.set("Cache-Control","no-store");
