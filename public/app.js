@@ -71,6 +71,8 @@
     }
   }
 
+  window.ichaScan = scan;
+
   function init() {
     const btn = byId("scan");
     if (!btn) return;
