@@ -64,6 +64,19 @@
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
+    
+    const paperState=async()=>{
+      const r=await fetch("/api/paper/state",{cache:"no-store"});const d=await r.json();
+      const box=$("paper-state"),history=$("paper-history");
+      if(!d.initialized){box.textContent=d.message;history.textContent="";return;}
+      box.textContent="Virtual balances — Binance: "+money(d.cash.Binance)+" USDT and "+Number(d.coin.Binance).toFixed(8)+" BTC · Bybit: "+money(d.cash.Bybit)+" USDT and "+Number(d.coin.Bybit).toFixed(8)+" BTC · Simulated net P&L: "+money(d.realizedPnl)+". "+d.note;
+      history.innerHTML=(d.trades||[]).slice(0,8).map(()=>'<div class="paper-trade"><span></span><b></b><strong></strong></div>').join("");
+      [...history.children].forEach((el,i)=>{const t=d.trades[i];el.children[0].textContent=new Date(t.at).toLocaleString();el.children[1].textContent=Number(t.quantity).toFixed(8)+" BTC · Binance → Bybit";el.children[2].textContent=money(t.netPnl);el.children[2].className=t.netPnl>=0?"positive":"negative";});
+    };
+    $("paper-reset")?.addEventListener("click",async()=>{const b=$("paper-reset");b.disabled=true;b.textContent="Initializing…";try{const r=await fetch("/api/paper/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({feePercentPerSide:$("fee")?.value||"0.10"})});const d=await r.json();if(!r.ok)throw new Error(d.error);await paperState();}catch(e){$("paper-state").textContent=e.message;}finally{b.disabled=false;b.textContent="Start / reset $50 test";}});
+    $("paper-trade")?.addEventListener("click",async()=>{const b=$("paper-trade");b.disabled=true;b.textContent="Simulating…";try{const r=await fetch("/api/paper/trade",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({budget:$("paper-size")?.value||5,feePercentPerSide:$("fee")?.value||"0.10"})});const d=await r.json();if(!r.ok)throw new Error(d.error);$("paper-state").textContent="Simulated trade P&L: "+money(d.trade.netPnl)+" · Buy avg "+price(d.trade.buyAverage)+" · Sell avg "+price(d.trade.sellAverage)+". "+d.warning;await paperState();}catch(e){$("paper-state").textContent=e.message;}finally{b.disabled=false;b.textContent="Simulate trade";}});
+    paperState().catch(()=>{});
+
     setStatus("Scanner ready. Minimum target is 2% estimated net profit of your trade size (for example, $2 on $100). Only opportunities meeting the target are shown.");
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
