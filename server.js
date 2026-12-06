@@ -14,7 +14,27 @@ const PAIRS = [
   "XLMUSDT","EOSUSDT","HBARUSDT","SANDUSDT","MANAUSDT","THETAUSDT","RUNEUSDT","IMXUSDT","STXUSDT","ZECUSDT",
   "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
 ];
-let binanceBlockedUntil = 0;
+// Persist the currently reported Binance IP-ban expiry across Render restarts.
+let binanceBlockedUntil = Math.max(0, 1796590250262);
+let binanceQueue = Promise.resolve();
+let lastBinanceRequestAt = 0;
+const BINANCE_MIN_REQUEST_GAP_MS = 350;
+
+function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+async function throttledBinanceFetch(url) {
+  const task = binanceQueue.then(async () => {
+    const remaining = BINANCE_MIN_REQUEST_GAP_MS - (Date.now() - lastBinanceRequestAt);
+    if (remaining > 0) await wait(remaining);
+    if (Date.now() < binanceBlockedUntil) {
+      throw new Error("Binance cooling down after rate limit; retry in about " +
+        Math.ceil((binanceBlockedUntil - Date.now()) / 1000) + " seconds");
+    }
+    lastBinanceRequestAt = Date.now();
+    return fetchJson(url);
+  });
+  binanceQueue = task.catch(() => {});
+  return task;
+}
 
 async function fetchJson(url, timeoutMs = 5000) {
   const controller = new AbortController();
@@ -61,7 +81,7 @@ async function binance(symbol) {
     const wait = Math.ceil((binanceBlockedUntil - Date.now()) / 1000);
     throw new Error("Binance cooling down after rate limit; retry in about " + wait + " seconds");
   }
-  const book = await fetchJson("https://api.binance.com/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100");
+  const book = await throttledBinanceFetch("https://api.binance.com/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100");
   if (book.code || !book.bids || !book.asks) throw new Error(book.msg || "Binance order book unavailable");
   return makeMarket("Binance", book.bids, book.asks);
 }
@@ -134,7 +154,7 @@ async function pool(items, limit, fn) {
   await Promise.all(Array.from({length:Math.min(limit,items.length)}, worker)); return out;
 }
 
-app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length}));
+app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),binanceRequestGapMs:BINANCE_MIN_REQUEST_GAP_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
@@ -161,7 +181,7 @@ app.get("/api/scan-all", async (req,res) => {
     exchangesOnline:[...new Set(results.flatMap(r=>r.exchangesOnline))],
     opportunities:ranked,results,errors:allErrors,
     binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),
-    notice:"Ranked read-only estimates from visible order-book depth. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
+    notice:"Ranked read-only estimates from visible order-book depth. Binance requests are serialized and rate-limited to reduce repeat IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
   });
 });
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
