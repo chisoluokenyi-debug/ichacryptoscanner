@@ -307,6 +307,21 @@ async function runAutomaticCycle() {
 }
 let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
 autoTimer.unref?.();
+paperAuto.enabled=true;
+const autoBoot=setTimeout(async()=>{
+  try{
+    if(!paperAccount){
+      const {markets,errors}=await getPaperMarkets("BTCUSDT");
+      if(markets.length<2) throw new Error("Auto paper startup needs at least two exchange books: "+errors.join("; "));
+      const perSide=50/(markets.length*2),cash={},coin={};
+      for(const m of markets){cash[m.exchange]=perSide;coin[m.exchange]=perSide/((m.bid+m.ask)/2);}
+      paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:50,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:0.1,activeExchanges:markets.map(m=>m.exchange)};
+    }
+    runAutomaticCycle();
+  }catch(e){paperAuto.lastError=e.message||"Automatic paper startup failed.";}
+},2500);
+autoBoot.unref?.();
+
 app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only."}));
 app.post("/api/paper/auto/start",async(_req,res)=>{
   if(!paperAccount){
