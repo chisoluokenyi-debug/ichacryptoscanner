@@ -46,7 +46,7 @@ app.get("/api/scan", async (req,res) => {
   const symbol=String(req.query.symbol || "BTCUSDT").toUpperCase();
   const budget=Math.max(10,Math.min(100000,+req.query.budget || 100));
   const fee=Math.max(0,Math.min(2,+req.query.fee || 0.1))/100;
-  if(!/^[A-Z0-9]{5,15}USDT$/.test(symbol)) return res.status(400).json({error:"Use a USDT spot pair, e.g. BTCUSDT or ETHUSDT."});
+  if(!/^[A-Z0-9]{2,15}USDT$/.test(symbol)) return res.status(400).json({error:"Use a USDT spot pair, e.g. BTCUSDT or ETHUSDT."});
   const results=await Promise.allSettled(Object.values(EXCHANGES).map(fn=>fn(symbol)));
   const markets=results.filter(x=>x.status==="fulfilled").map(x=>x.value);
   const errors=results.filter(x=>x.status==="rejected").map(x=>String(x.reason?.message || "Exchange unavailable"));
