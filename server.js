@@ -6,17 +6,31 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public"), { etag: true, maxAge: "1m" }));
 
-async function fetchJson(url, timeoutMs = 9000) {
+const PAIRS = [
+  "BTCUSDT","ETHUSDT","BNBUSDT","SOLUSDT","XRPUSDT","DOGEUSDT","ADAUSDT","TRXUSDT","AVAXUSDT","LINKUSDT",
+  "DOTUSDT","LTCUSDT","BCHUSDT","TONUSDT","NEARUSDT","APTUSDT","ARBUSDT","OPUSDT","SUIUSDT","ATOMUSDT",
+  "ETCUSDT","FILUSDT","ICPUSDT","UNIUSDT","AAVEUSDT","PEPEUSDT","SHIBUSDT","WIFUSDT","FLOKIUSDT","INJUSDT",
+  "SEIUSDT","TIAUSDT","JUPUSDT","RENDERUSDT","FETUSDT","GRTUSDT","MKRUSDT","CRVUSDT","ALGOUSDT","VETUSDT",
+  "XLMUSDT","EOSUSDT","HBARUSDT","SANDUSDT","MANAUSDT","THETAUSDT","RUNEUSDT","IMXUSDT","STXUSDT","ZECUSDT",
+  "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
+];
+let binanceBlockedUntil = 0;
+
+async function fetchJson(url, timeoutMs = 8000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { "Accept": "application/json", "User-Agent": "ICHA-Crypto-Scanner/1.0" }
+      headers: { "Accept": "application/json", "User-Agent": "ICHA-Crypto-Scanner/1.1" }
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = body.msg || body.retMsg || body.message || response.statusText;
+      if (response.status === 418 || response.status === 429) {
+        const match = String(detail).match(/banned until\s+(\d+)/i);
+        binanceBlockedUntil = match ? Number(match[1]) : Date.now() + 15 * 60 * 1000;
+      }
       throw new Error("HTTP " + response.status + ": " + detail);
     }
     return body;
@@ -37,151 +51,118 @@ function normalizeLevels(levels, side) {
 function makeMarket(exchange, rawBids, rawAsks) {
   const bids = normalizeLevels(rawBids, "bids");
   const asks = normalizeLevels(rawAsks, "asks");
-  const bid = bids[0][0];
-  const ask = asks[0][0];
-  if (!(bid > 0 && ask > 0 && bid < ask)) {
-    throw new Error(exchange + " returned an invalid or crossed order book");
-  }
+  const bid = bids[0][0], ask = asks[0][0];
+  if (!(bid > 0 && ask > bid)) throw new Error(exchange + " returned an invalid/crossed order book");
   return { exchange, bid, ask, bids, asks };
 }
 
 async function binance(symbol) {
-  const hosts = ["https://api.binance.com", "https://api1.binance.com", "https://api2.binance.com", "https://api3.binance.com"];
-  let lastError;
-  for (const host of hosts) {
-    try {
-      const book = await fetchJson(host + "/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100");
-      if (book.code || !book.bids || !book.asks) throw new Error(book.msg || "Binance order book unavailable");
-      return makeMarket("Binance", book.bids, book.asks);
-    } catch (error) {
-      lastError = error;
-    }
+  if (Date.now() < binanceBlockedUntil) {
+    const wait = Math.ceil((binanceBlockedUntil - Date.now()) / 1000);
+    throw new Error("Binance cooling down after rate limit; retry in about " + wait + " seconds");
   }
-  throw new Error("Binance unavailable on public endpoints: " + (lastError?.message || "request failed"));
+  const book = await fetchJson("https://api.binance.com/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100");
+  if (book.code || !book.bids || !book.asks) throw new Error(book.msg || "Binance order book unavailable");
+  return makeMarket("Binance", book.bids, book.asks);
 }
-
 async function bybit(symbol) {
   const book = await fetchJson("https://api.bybit.com/v5/market/orderbook?category=spot&symbol=" + encodeURIComponent(symbol) + "&limit=100");
-  if (book.retCode !== 0 || !book.result?.b || !book.result?.a) {
-    throw new Error("Bybit: " + (book.retMsg || "order book unavailable"));
-  }
+  if (book.retCode !== 0 || !book.result?.b || !book.result?.a) throw new Error(book.retMsg || "Bybit order book unavailable");
   return makeMarket("Bybit", book.result.b, book.result.a);
 }
-
 async function okx(symbol) {
   const instId = symbol.replace(/USDT$/, "-USDT");
   const book = await fetchJson("https://www.okx.com/api/v5/market/books?instId=" + encodeURIComponent(instId) + "&sz=100");
-  if (book.code !== "0" || !book.data?.[0]) {
-    throw new Error("OKX: " + (book.msg || "order book unavailable"));
-  }
+  if (book.code !== "0" || !book.data?.[0]) throw new Error(book.msg || "OKX order book unavailable");
   return makeMarket("OKX", book.data[0].bids, book.data[0].asks);
 }
-
 const EXCHANGES = [binance, bybit, okx];
 
-function depthQuote(levels, quoteBudget) {
-  let remaining = quoteBudget;
-  let base = 0;
-  let quote = 0;
-  for (const [price, quantity] of levels) {
-    const availableQuote = price * quantity;
-    const spend = Math.min(remaining, availableQuote);
-    base += spend / price;
-    quote += spend;
-    remaining -= spend;
+function depthQuote(levels, budget) {
+  let remaining = budget, base = 0, quote = 0;
+  for (const [price, qty] of levels) {
+    const spend = Math.min(remaining, price * qty);
+    base += spend / price; quote += spend; remaining -= spend;
     if (remaining <= 1e-10) break;
   }
-  return { base, quote, filled: remaining <= 1e-8, remaining };
+  return { base, quote, filled: remaining <= 1e-8 };
 }
-
-function depthSell(levels, baseQuantity) {
-  let remaining = baseQuantity;
-  let quote = 0;
-  for (const [price, quantity] of levels) {
-    const sold = Math.min(remaining, quantity);
-    quote += sold * price;
-    remaining -= sold;
+function depthSell(levels, quantity) {
+  let remaining = quantity, quote = 0;
+  for (const [price, qty] of levels) {
+    const sold = Math.min(remaining, qty); quote += sold * price; remaining -= sold;
     if (remaining <= 1e-12) break;
   }
-  return { quote, filled: remaining <= Math.max(1e-12, baseQuantity * 1e-8), remaining };
+  return { quote, filled: remaining <= Math.max(1e-12, quantity * 1e-8) };
 }
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, app: "ICHA Crypto Scanner", mode: "read-only" });
-});
-
-app.get("/api/scan", async (req, res) => {
-  const symbol = String(req.query.symbol || "BTCUSDT").trim().toUpperCase();
-  const rawBudget = req.query.budget === undefined ? 100 : Number(req.query.budget);
-  const rawFee = req.query.fee === undefined || req.query.fee === "" ? 0.1 : Number(req.query.fee);
-
-  if (!/^[A-Z0-9]{2,15}USDT$/.test(symbol)) {
-    return res.status(400).json({ error: "Use a USDT spot pair, e.g. BTCUSDT or ETHUSDT." });
-  }
-  if (!Number.isFinite(rawBudget) || rawBudget < 10 || rawBudget > 100000) {
-    return res.status(400).json({ error: "Budget must be between 10 and 100000 USDT." });
-  }
-  if (!Number.isFinite(rawFee) || rawFee < 0 || rawFee > 2) {
-    return res.status(400).json({ error: "Fee must be between 0 and 2 percent per side." });
-  }
-
-  const results = await Promise.allSettled(EXCHANGES.map(fn => fn(symbol)));
-  const markets = results.filter(x => x.status === "fulfilled").map(x => x.value);
-  const errors = results.filter(x => x.status === "rejected").map(x => x.reason?.message || "Exchange unavailable");
-  const feeRate = rawFee / 100;
+async function scanSymbol(symbol, budget, feeRate) {
+  const settled = await Promise.allSettled(EXCHANGES.map(fn => fn(symbol)));
+  const markets = settled.filter(x => x.status === "fulfilled").map(x => x.value);
+  const errors = settled.map((x, i) => x.status === "rejected" ? ({ exchange: ["Binance","Bybit","OKX"][i], message: x.reason?.message || "Unavailable" }) : null).filter(Boolean);
   const opportunities = [];
-
-  for (const buy of markets) {
-    for (const sell of markets) {
-      if (buy.exchange === sell.exchange) continue;
-      const buyFill = depthQuote(buy.asks, rawBudget);
-      if (!buyFill.filled || buyFill.base <= 0) continue;
-
-      const sellFill = depthSell(sell.bids, buyFill.base);
-      if (!sellFill.filled) continue;
-
-      const buyCost = buyFill.quote;
-      const sellProceeds = sellFill.quote;
-      const buyFee = buyCost * feeRate;
-      const sellFee = sellProceeds * feeRate;
-      const totalFees = buyFee + sellFee;
-      const net = sellProceeds - sellFee - buyCost - buyFee;
-
-      opportunities.push({
-        buy: buy.exchange,
-        sell: sell.exchange,
-        buyPrice: buyCost / buyFill.base,
-        sellPrice: sellProceeds / buyFill.base,
-        quantity: buyFill.base,
-        investment: buyCost,
-        gross: sellProceeds - buyCost,
-        fees: totalFees,
-        net,
-        netPct: buyCost > 0 ? (net / buyCost) * 100 : 0,
-        filled: true,
-        profitableAfterTradingFees: net > 0
-      });
-    }
+  for (const buy of markets) for (const sell of markets) {
+    if (buy.exchange === sell.exchange) continue;
+    const bought = depthQuote(buy.asks, budget);
+    if (!bought.filled || bought.base <= 0) continue;
+    const sold = depthSell(sell.bids, bought.base);
+    if (!sold.filled) continue;
+    const buyFee = bought.quote * feeRate, sellFee = sold.quote * feeRate;
+    const net = sold.quote - sellFee - bought.quote - buyFee;
+    opportunities.push({
+      symbol, buy: buy.exchange, sell: sell.exchange,
+      buyPrice: bought.quote / bought.base, sellPrice: sold.quote / bought.base,
+      quantity: bought.base, investment: bought.quote,
+      gross: sold.quote - bought.quote, fees: buyFee + sellFee,
+      net, netPct: net / bought.quote * 100, filled: true,
+      profitableAfterTradingFees: net > 0
+    });
   }
+  opportunities.sort((a,b) => b.net - a.net);
+  return { symbol, exchangesOnline: markets.map(m => m.exchange), markets: markets.map(m => ({exchange:m.exchange,bid:m.bid,ask:m.ask})), errors, best: opportunities[0] || null };
+}
+function validate(req, res) {
+  const budget = req.query.budget === undefined ? 100 : Number(req.query.budget);
+  const fee = req.query.fee === undefined ? 0.1 : Number(req.query.fee);
+  if (!Number.isFinite(budget) || budget < 10 || budget > 100000) { res.status(400).json({error:"Budget must be between 10 and 100000 USDT."}); return null; }
+  if (!Number.isFinite(fee) || fee < 0 || fee > 2) { res.status(400).json({error:"Fee must be between 0 and 2 percent per side."}); return null; }
+  return {budget, feeRate:fee/100, fee};
+}
+async function pool(items, limit, fn) {
+  const out = new Array(items.length); let next = 0;
+  async function worker() { while (true) { const i = next++; if (i >= items.length) return; try { out[i] = await fn(items[i]); } catch(e) { out[i] = {symbol:items[i], errors:[{exchange:"Scanner",message:e.message}], best:null, exchangesOnline:[]}; } } }
+  await Promise.all(Array.from({length:Math.min(limit,items.length)}, worker)); return out;
+}
 
-  opportunities.sort((a, b) => b.net - a.net);
-  res.set("Cache-Control", "no-store");
+app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length}));
+app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
+app.get("/api/scan", async (req,res) => {
+  const cfg=validate(req,res); if(!cfg)return;
+  const symbol=String(req.query.symbol||"BTCUSDT").trim().toUpperCase();
+  if(!/^[A-Z0-9]{2,15}USDT$/.test(symbol)) return res.status(400).json({error:"Use a USDT spot pair such as BTCUSDT or ETHUSDT."});
+  const result=await scanSymbol(symbol,cfg.budget,cfg.feeRate);
+  const markets=result.markets;
+  const opp=result.best ? [result.best] : [];
+  res.set("Cache-Control","no-store");
+  res.json({symbol,budget:cfg.budget,feePercentPerSide:cfg.fee,checkedAt:new Date().toISOString(),markets,opportunities:opp,errors:result.errors.map(e=>e.exchange+": "+e.message),notice:"Read-only estimate using visible order-book depth. Fees applied on both sides. Assumes funds and inventory already exist on both exchanges. Excludes withdrawal/network fees, taxes, latency, slippage beyond sampled depth and price movement. No trades are placed."});
+});
+app.get("/api/scan-all", async (req,res) => {
+  const cfg=validate(req,res); if(!cfg)return;
+  const requested=String(req.query.pairs||"").split(",").map(s=>s.trim().toUpperCase()).filter(Boolean);
+  const symbols=requested.length?Array.from(new Set(requested)):PAIRS;
+  if(symbols.length>60 || symbols.some(s=>!PAIRS.includes(s))) return res.status(400).json({error:"Choose up to 60 supported pairs from /api/pairs."});
+  const results=await pool(symbols,3,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
+  const ranked=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net);
+  const allErrors=results.flatMap(r=>r.errors.map(e=>({symbol:r.symbol,exchange:e.exchange,message:e.message})));
+  res.set("Cache-Control","no-store");
   res.json({
-    symbol,
-    budget: rawBudget,
-    feePercentPerSide: rawFee,
-    checkedAt: new Date().toISOString(),
-    markets: markets.map(m => ({
-      exchange: m.exchange,
-      bid: m.bid,
-      ask: m.ask,
-      spread: m.ask - m.bid
-    })),
-    opportunities: opportunities.slice(0, 10),
-    errors,
-    notice: "Read-only estimate using sorted live order-book depth. Fee is applied on both buy and sell. Excludes withdrawal/network costs, taxes, transfer time, latency, exchange fee-tier differences and future price movement. It assumes funds and inventory are already available on both exchanges. Verify the live order books and your actual fees before trading. No trades are placed."
+    checkedAt:new Date().toISOString(),budget:cfg.budget,feePercentPerSide:cfg.fee,
+    scanned:results.length,profitable:ranked.filter(o=>o.net>0).length,
+    exchangesOnline:[...new Set(results.flatMap(r=>r.exchangesOnline))],
+    opportunities:ranked,results,errors:allErrors,
+    binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),
+    notice:"Ranked read-only estimates from visible order-book depth. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
   });
 });
-
-app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
-app.listen(PORT, () => console.log("ICHA Crypto Scanner listening on " + PORT));
+app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
+app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT));
