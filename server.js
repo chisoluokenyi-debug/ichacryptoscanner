@@ -14,10 +14,7 @@ const PAIRS = [
   "XLMUSDT","EOSUSDT","HBARUSDT","SANDUSDT","MANAUSDT","THETAUSDT","RUNEUSDT","IMXUSDT","STXUSDT","ZECUSDT",
   "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
 ];
-// Do not impose an arbitrary startup cooldown. Pause only when Binance itself
-// reports an active rate limit/IP ban; fetchJson then records the exchange expiry.
-const BINANCE_STARTUP_COOLDOWN_MS = Math.max(0, Number(process.env.BINANCE_STARTUP_COOLDOWN_HOURS || 0)) * 60 * 60 * 1000;
-let binanceBlockedUntil = Date.now() + BINANCE_STARTUP_COOLDOWN_MS;
+// Binance market data is consumed through WebSocket streams, not REST polling.
 const WebSocket = require("ws");
 const BINANCE_WS_STALE_MS = 15000;
 const binanceBooks = new Map();
@@ -101,13 +98,6 @@ async function fetchJson(url, timeoutMs = 5000) {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const detail = body.msg || body.retMsg || body.message || response.statusText;
-      if (url.includes("api.binance.com") && (response.status === 418 || response.status === 429)) {
-        const match = String(detail).match(/banned until\s+(\d+)/i);
-        const retryAfter = Number(response.headers.get("retry-after") || 0);
-        binanceBlockedUntil = match
-          ? Number(match[1])
-          : Date.now() + (retryAfter > 0 ? retryAfter * 1000 : (response.status === 418 ? 15 * 60 * 1000 : 60 * 1000));
-      }
       throw new Error("HTTP " + response.status + ": " + detail);
     }
     return body;
