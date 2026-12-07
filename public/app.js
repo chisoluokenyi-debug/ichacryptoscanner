@@ -3,8 +3,8 @@
   const $ = id => document.getElementById(id);
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
-  const minimumNet = () => 0;
-  const qualifies = o => Number(o.net) > 0;
+  const minimumNet = () => 1;
+  const qualifies = o => Number(o.net) >= minimumNet();
   let busy = false;
 
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
@@ -34,14 +34,14 @@
       const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
       $("online").textContent=(data.exchangesOnline||[]).length+"/3";
       const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
-      $("count").textContent=qualified.length+" meet target";
+      $("count").textContent=qualified.length+" meet $1 target";
       $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
       renderRows(qualified);
       const marketCounts={Binance:0,Bybit:0,OKX:0};
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
-      let note=(data.notice||"Read-only estimates only.")+" Showing every positive estimated net opportunity after trading fees. "+qualified.length+" profitable pairs found.";
+      let note=(data.notice||"Read-only estimates only.")+" Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" pairs meet the target.";
       if(data.binanceWebSocketConnected)note+=" Binance WebSocket stream connected; "+(data.binanceWebSocketBooks||0)+" pair order books cached.";
       else note+=" Binance WebSocket stream is connecting or reconnecting; Binance pairs without fresh stream data are excluded.";
       if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
@@ -59,7 +59,7 @@
     renderRows(qualified.map(o=>({...o,symbol})));
     $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
     [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
-    setStatus(data.notice+" Showing every positive estimated net opportunity after trading fees. "+qualified.length+" profitable opportunity/opportunities found. "+(data.errors||[]).join("; "));
+    setStatus(data.notice+ " Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" opportunity/opportunities meet the target. "+(data.errors||[]).join("; "));
   }
   function init(){
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
@@ -82,7 +82,7 @@
     $("paper-auto-stop")?.addEventListener("click",async()=>{try{const r=await fetch("/api/paper/auto/stop",{method:"POST"});await r.json();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}});
     paperState().catch(()=>{});paperAutoState();setInterval(paperAutoState,15000);
 
-    setStatus("Scanner ready. Showing every opportunity with positive estimated net profit after the configured trading fees. Results are estimates, not guaranteed profits.");
+    setStatus("Scanner ready. Minimum target: $1.00 estimated net profit after both trading fees. Results are estimates, not guaranteed profits.");
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
   window.addEventListener("error",()=>showError("Page script error. Reload and try again."));
