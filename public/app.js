@@ -83,13 +83,13 @@
       const fees=todays.reduce((s,t)=>s+(Number(t.buyFee)||0)+(Number(t.sellFee)||0),0);
       if(daily){
         const hasClosedTrades=todays.length>0;
-        const vals=[hasClosedTrades?money(wins):"No closed trades",hasClosedTrades?money(Math.abs(losses)):"No closed trades",hasClosedTrades?money(net):"Pending first close",d.dailyMarkToMarketPnl===null?"Waiting for fresh quotes":money(d.dailyMarkToMarketPnl),String(todays.length),hasClosedTrades?money(fees):"—"];
+        const vals=[hasClosedTrades?money(wins):"No closed trades",hasClosedTrades?money(Math.abs(losses)):"No closed trades",hasClosedTrades?money(net):"Pending first close",d.dailyMarkToMarketPnl===null?"Waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE · "+money(d.dailyMarkToMarketPnl):money(d.dailyMarkToMarketPnl)),String(todays.length),hasClosedTrades?money(fees):"—"];
         daily.innerHTML=vals.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
         const labels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
         [...daily.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=vals[i];if(i===2&&hasClosedTrades)el.querySelector("strong").className=net>0?"positive":net<0?"negative":"";if(i===3&&d.dailyMarkToMarketPnl!==null)el.querySelector("strong").className=Number(d.dailyMarkToMarketPnl)>0?"positive":Number(d.dailyMarkToMarketPnl)<0?"negative":"";});
       }
       if(!d.initialized){box.textContent=d.message;history.textContent="";return;}
-      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":money(d.dailyMarkToMarketPnl))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note;
+      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE "+money(d.dailyMarkToMarketPnl):money(d.dailyMarkToMarketPnl)))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note;
       history.innerHTML=(d.trades||[]).slice(0,8).map(()=>'<div class="paper-trade"><span></span><b></b><strong></strong></div>').join("");
       [...history.children].forEach((el,i)=>{const t=d.trades[i];el.children[0].textContent=new Date(t.at).toLocaleString();el.children[1].textContent=Number(t.quantity).toFixed(8)+" BTC · "+t.buy+" → "+t.sell+(t.automatic?" · AUTO":"");el.children[2].textContent=money(t.netPnl);el.children[2].className=t.netPnl>=0?"positive":"negative";});
     };
