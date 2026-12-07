@@ -15,10 +15,10 @@ const PAIRS = [
   "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
 ];
 // Persist the currently reported Binance IP-ban expiry across Render restarts.
-let binanceBlockedUntil = Math.max(0, 1796590250262);
+let binanceBlockedUntil = 0;
 let binanceQueue = Promise.resolve();
 let lastBinanceRequestAt = 0;
-const BINANCE_MIN_REQUEST_GAP_MS = 350;
+const BINANCE_MIN_REQUEST_GAP_MS = 500;
 
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 async function throttledBinanceFetch(url) {
@@ -48,8 +48,11 @@ async function fetchJson(url, timeoutMs = 5000) {
     if (!response.ok) {
       const detail = body.msg || body.retMsg || body.message || response.statusText;
       if (url.includes("api.binance.com") && (response.status === 418 || response.status === 429)) {
-        const match = String(detail).match(/banned until\s+(\d+)/i);
-        binanceBlockedUntil = match ? Number(match[1]) : Date.now() + 15 * 60 * 1000;
+        const match = String(detail).match(/banned until\\s+(\\d+)/i);
+        const retryAfter = Number(response.headers.get("retry-after") || 0);
+        binanceBlockedUntil = match
+          ? Number(match[1])
+          : Date.now() + (retryAfter > 0 ? retryAfter * 1000 : (response.status === 418 ? 15 * 60 * 1000 : 60 * 1000));
       }
       throw new Error("HTTP " + response.status + ": " + detail);
     }
@@ -171,7 +174,7 @@ app.get("/api/scan-all", async (req,res) => {
   const requested=String(req.query.pairs||"").split(",").map(s=>s.trim().toUpperCase()).filter(Boolean);
   const symbols=requested.length?Array.from(new Set(requested)):PAIRS;
   if(symbols.length>60 || symbols.some(s=>!PAIRS.includes(s))) return res.status(400).json({error:"Choose up to 60 supported pairs from /api/pairs."});
-  const results=await pool(symbols,12,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
+  const results=await pool(symbols,4,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
   const ranked=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net);
   const allErrors=results.flatMap(r=>r.errors.map(e=>({symbol:r.symbol,exchange:e.exchange,message:e.message})));
   res.set("Cache-Control","no-store");
@@ -296,7 +299,7 @@ async function runAutomaticCycle() {
   if(!paperAuto.enabled||paperAuto.running) return;
   paperAuto.running=true;
   try {
-    const results=await pool(PAIRS,8,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
+    const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
     paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     const btc=results.find(r=>r.symbol==="BTCUSDT");
