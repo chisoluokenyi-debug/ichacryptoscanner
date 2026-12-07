@@ -186,7 +186,9 @@ async function okx(symbol) {
   return makeMarket("OKX", book.data[0].bids, book.data[0].asks);
 }
 const EXCHANGES = [binance, bybit, okx];
-const MIN_NET_PROFIT_USDT = 1; // Minimum estimated net profit after both trading fees.
+const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
+const PAPER_MIN_NET_PROFIT_USDT = 1.25; // Extra paper-execution cushion above the public $1 target.
+const PAPER_DAILY_LOSS_LIMIT_USDT = 2; // Automatic paper mode pauses at this daily realized loss.
 
 function depthQuote(levels, budget) {
   let remaining = budget, base = 0, quote = 0;
@@ -287,9 +289,21 @@ async function getPaperMarkets(symbol) {
   const errors = settled.filter(x => x.status === "rejected").map(x => x.reason?.message || "Market unavailable");
   return { markets, errors };
 }
+function paperDailyRealizedPnl() {
+  if (!paperAccount) return 0;
+  const today = new Date().toISOString().slice(0,10);
+  return paperAccount.trades.filter(t => String(t.at || "").slice(0,10) === today)
+    .reduce((sum,t) => sum + Number(t.netPnl || 0), 0);
+}
+function paperRiskStatus() {
+  const dailyPnl = paperDailyRealizedPnl();
+  return { dailyRealizedPnl:dailyPnl, dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,
+    paperExecutionMinNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,
+    dailyLossLimitReached:dailyPnl <= -PAPER_DAILY_LOSS_LIMIT_USDT };
+}
 function paperSnapshot() {
-  if (!paperAccount) return { initialized:false, message:"Start a new $50 paper test to initialize virtual balances." };
-  return {
+  if (!paperAccount) return { initialized:false, message:"Start a new $50 paper test to initialize virtual balances.", ...paperRiskStatus() };
+  return { ...paperRiskStatus(),
     initialized:true, mode:"PAPER ONLY", symbol:paperAccount.symbol,
     exchanges:["Binance","Bybit","OKX"],
     cash:paperAccount.cash, coin:paperAccount.coin,
@@ -316,6 +330,7 @@ app.post("/api/paper/reset", async (req,res) => {
 app.post("/api/paper/trade", async (req,res) => {
   try {
     if(!paperAccount) return res.status(409).json({error:"Start a new paper test first."});
+    if(paperDailyRealizedPnl() <= -PAPER_DAILY_LOSS_LIMIT_USDT) return res.status(409).json({error:"Paper trading is paused: the $2 daily realized-loss limit has been reached."});
     const budget=Number(req.body?.budget);
     const fee=Number(req.body?.feePercentPerSide ?? paperAccount.feePercentPerSide);
     if(!Number.isFinite(budget)||budget<1||budget>25) return res.status(400).json({error:"Paper trade size must be between 1 and 25 USDT."});
@@ -338,7 +353,7 @@ app.post("/api/paper/trade", async (req,res) => {
     }
     routes.sort((a,b)=>b.pnl-a.pnl);
     const best=routes[0];
-    if(!best || best.pnl < MIN_NET_PROFIT_USDT) return res.status(409).json({error:"No simulated route meets the $1.00 minimum net-profit target after fees.",details:errors,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT});
+    if(!best || best.pnl < PAPER_MIN_NET_PROFIT_USDT) return res.status(409).json({error:"No simulated route clears the $1.25 paper safety threshold after fees. The extra $0.25 is a cushion, not a guarantee.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT});
     const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best, quantity=bought.base;
     const buyTotal=bought.quote+buyFee,sellNet=sold.quote-sellFee;
     paperAccount.cash[buy.exchange]-=buyTotal;
@@ -357,6 +372,7 @@ const AUTO_SCAN_INTERVAL_MS = 5 * 60 * 1000;
 let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, opportunities:[] };
 async function executeAutoPaperBTC() {
   if (!paperAccount) return { skipped:"Paper account is not initialized." };
+  if (paperDailyRealizedPnl() <= -PAPER_DAILY_LOSS_LIMIT_USDT) { paperAuto.enabled=false; return { skipped:"Daily paper loss limit reached; automatic mode paused." }; }
   const {markets,errors}=await getPaperMarkets("BTCUSDT");
   const routes=[];
   const fee=paperAccount.feePercentPerSide;
@@ -375,7 +391,7 @@ async function executeAutoPaperBTC() {
   }
   routes.sort((a,b)=>b.pnl-a.pnl);
   const best=routes[0];
-  if(!best||best.pnl<MIN_NET_PROFIT_USDT) return {skipped:"No fully fillable BTC route meets the $1.00 minimum net-profit target after fees.",minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,errors};
+  if(!best||best.pnl<PAPER_MIN_NET_PROFIT_USDT) return {skipped:"No fully fillable BTC route clears the $1.25 paper safety threshold after fees.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,errors};
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -389,6 +405,7 @@ async function executeAutoPaperBTC() {
 }
 async function runAutomaticCycle() {
   if(!paperAuto.enabled||paperAuto.running) return;
+  if(paperDailyRealizedPnl() <= -PAPER_DAILY_LOSS_LIMIT_USDT) { paperAuto.enabled=false; paperAuto.lastError="Daily paper loss limit reached; automatic mode paused."; return; }
   paperAuto.running=true;
   try {
     const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
@@ -404,7 +421,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; minimum estimated net profit target is $1.00 after fees."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; paper trades require at least $1.25 estimated net after fees; automatic mode pauses at $2 daily realized loss."}));
 app.post("/api/paper/auto/start",async(_req,res)=>{
   if(!paperAccount){
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
