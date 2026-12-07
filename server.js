@@ -123,19 +123,63 @@ function makeMarket(exchange, rawBids, rawAsks) {
   return { exchange, bid, ask, bids, asks };
 }
 
+// Refresh exchange symbol directories periodically. This prevents requesting
+// instruments that an exchange does not list and avoids noisy false errors.
+const SYMBOL_CACHE_TTL_MS = 10 * 60 * 1000;
+let bybitSpotSymbols = new Set();
+let okxSpotSymbols = new Set();
+let symbolDirectoryUpdatedAt = 0;
+let symbolDirectoryPromise = null;
+async function refreshSymbolDirectories() {
+  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS &&
+      bybitSpotSymbols.size && okxSpotSymbols.size) return;
+  if (symbolDirectoryPromise) return symbolDirectoryPromise;
+  symbolDirectoryPromise = (async () => {
+    const [bybitInfo, okxInfo] = await Promise.all([
+      throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000", 300),
+      throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/public/instruments?instType=SPOT", 300)
+    ]);
+    if (bybitInfo.retCode !== 0 || !Array.isArray(bybitInfo.result?.list))
+      throw new Error("Bybit spot symbol directory unavailable");
+    if (okxInfo.code !== "0" || !Array.isArray(okxInfo.data))
+      throw new Error("OKX spot symbol directory unavailable");
+    bybitSpotSymbols = new Set(bybitInfo.result.list
+      .filter(x => x.status === "Trading" && x.quoteCoin === "USDT")
+      .map(x => x.symbol));
+    okxSpotSymbols = new Set(okxInfo.data
+      .filter(x => x.state === "live" && x.quoteCcy === "USDT")
+      .map(x => String(x.instId || "").replace(/-/g, "")));
+    symbolDirectoryUpdatedAt = Date.now();
+  })().finally(() => { symbolDirectoryPromise = null; });
+  return symbolDirectoryPromise;
+}
 async function binance(symbol) {
   const cached = binanceBooks.get(symbol);
   if (!cached || Date.now() - cached.updatedAt > BINANCE_WS_STALE_MS) {
-    throw new Error("Binance WebSocket order book is not fresh for " + symbol + "; waiting for stream data");
+    const error = new Error("Waiting for a fresh Binance WebSocket depth update");
+    error.pending = true;
+    throw error;
   }
   return cached.market;
 }
 async function bybit(symbol) {
+  await refreshSymbolDirectories();
+  if (!bybitSpotSymbols.has(symbol)) {
+    const error = new Error("Pair is not listed for Bybit USDT spot");
+    error.unsupported = true;
+    throw error;
+  }
   const book = await throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/orderbook?category=spot&symbol=" + encodeURIComponent(symbol) + "&limit=100", 300);
   if (book.retCode !== 0 || !book.result?.b || !book.result?.a) throw new Error(book.retMsg || "Bybit order book unavailable");
   return makeMarket("Bybit", book.result.b, book.result.a);
 }
 async function okx(symbol) {
+  await refreshSymbolDirectories();
+  if (!okxSpotSymbols.has(symbol)) {
+    const error = new Error("Pair is not listed for OKX USDT spot");
+    error.unsupported = true;
+    throw error;
+  }
   const instId = symbol.replace(/USDT$/, "-USDT");
   const book = await throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/market/books?instId=" + encodeURIComponent(instId) + "&sz=100", 300);
   if (book.code !== "0" || !book.data?.[0]) throw new Error(book.msg || "OKX order book unavailable");
@@ -164,7 +208,7 @@ function depthSell(levels, quantity) {
 async function scanSymbol(symbol, budget, feeRate) {
   const settled = await Promise.allSettled(EXCHANGES.map(fn => fn(symbol)));
   const markets = settled.filter(x => x.status === "fulfilled").map(x => x.value);
-  const errors = settled.map((x, i) => x.status === "rejected" ? ({ exchange: ["Binance","Bybit","OKX"][i], message: x.reason?.message || "Unavailable" }) : null).filter(Boolean);
+  const errors = settled.map((x, i) => x.status === "rejected" && !x.reason?.unsupported && !x.reason?.pending ? ({ exchange: ["Binance","Bybit","OKX"][i], message: x.reason?.message || "Unavailable" }) : null).filter(Boolean);
   const opportunities = [];
   for (const buy of markets) for (const sell of markets) {
     if (buy.exchange === sell.exchange) continue;
