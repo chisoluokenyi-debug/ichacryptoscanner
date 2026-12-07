@@ -357,6 +357,7 @@ function paperSnapshot() {
 }
 app.get("/api/paper/state", (_req,res) => res.set("Cache-Control","no-store").json(paperSnapshot()));
 
+let paperExecutionBusy = false;
 app.post("/api/paper/reset", async (req,res) => {
   try {
     const fee=Number(req.body?.feePercentPerSide ?? 0.1);
@@ -378,6 +379,8 @@ app.post("/api/paper/trade", async (req,res) => {
     const budget=Number(req.body?.budget),fee=Number(req.body?.feePercentPerSide ?? paperAccount.feePercentPerSide);
     if(!Number.isFinite(budget)||budget<1||budget>25)return res.status(400).json({error:"Paper trade size must be between 1 and 25 USDT."});
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
+    if(paperExecutionBusy)return res.status(409).json({error:"Another paper execution is in progress. Try again after it finishes."});
+    paperExecutionBusy=true;
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     paperAccount.feePercentPerSide=fee;
     const risk=updatePaperRisk(markets);
@@ -414,6 +417,7 @@ app.post("/api/paper/trade", async (req,res) => {
     if(!afterRisk.ok)paperAuto.enabled=false;
     res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
   }catch(e){res.status(500).json({error:e.message||"Paper trade simulation failed."});}
+  finally { paperExecutionBusy=false; }
 });
 
 
@@ -455,8 +459,10 @@ async function executeAutoPaperBTC(markets) {
   return {trade,risk:paperRiskStatus()};
 }
 async function runAutomaticCycle() {
-  if(!paperAuto.enabled||paperAuto.running)return;
+  if(!paperAuto.enabled||paperAuto.running||paperExecutionBusy)return;
   paperAuto.running=true;
+  paperExecutionBusy=true;
+  paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
   try {
     if(!paperAccount){paperAuto.enabled=false;paperAuto.lastError="Paper account is not initialized.";return;}
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
@@ -471,7 +477,6 @@ async function runAutomaticCycle() {
     if(!Object.keys(previous).length){paperAuto.lastError="Safety check: collecting first BTC price baseline; no trade this cycle.";return;}
     if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_BTC_MOVE_PCT+"% since the previous scan.";return;}
     const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
-    paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     const btc=results.find(r=>r.symbol==="BTCUSDT");
     if(btc?.best?.net>=MIN_NET_PROFIT_USDT){
@@ -481,13 +486,13 @@ async function runAutomaticCycle() {
     if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until next UTC day.";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
-  finally{paperAuto.running=false;}
+  finally{paperAuto.running=false;paperExecutionBusy=false;}
 }
 let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; paper trades require at least $1.25 estimated net after fees; the $2 daily stop checks virtual mark-to-market equity using fresh BTCUSDT bids after estimated sell fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",async(_req,res)=>{
   const {markets,errors}=await getPaperMarkets("BTCUSDT");
   if(markets.length<2)return res.status(503).json({error:"Cannot start: fewer than two fresh exchange books are available.",details:errors});
