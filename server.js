@@ -48,7 +48,7 @@ async function fetchJson(url, timeoutMs = 5000) {
     if (!response.ok) {
       const detail = body.msg || body.retMsg || body.message || response.statusText;
       if (url.includes("api.binance.com") && (response.status === 418 || response.status === 429)) {
-        const match = String(detail).match(/banned until\\s+(\\d+)/i);
+        const match = String(detail).match(/banned until\s+(\d+)/i);
         const retryAfter = Number(response.headers.get("retry-after") || 0);
         binanceBlockedUntil = match
           ? Number(match[1])
