@@ -38,12 +38,12 @@
       const target=minimumNet(budget);
       const response=await fetch("/api/scan-all?"+new URLSearchParams({budget,fee}),{cache:"no-store",headers:{Accept:"application/json"}});
       const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
-      $("online").textContent=(data.exchangesOnline||[]).length+"/3";
+      $("online").textContent=(data.exchangesOnline||[]).length+"/4";
       const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
       $("count").textContent=qualified.length+" meet $1 target";
       $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
       renderRows(qualified);
-      const marketCounts={Binance:0,Bybit:0,OKX:0};
+      const marketCounts={Binance:0,Bybit:0,OKX:0,MEXC:0};
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
@@ -60,7 +60,7 @@
     const budget=$("budget")?.value||"100",fee=$("fee")?.value||"0.10",target=minimumNet(budget);
     const response=await fetch("/api/scan?"+new URLSearchParams({symbol,budget,fee}),{cache:"no-store"});
     const data=await response.json();if(!response.ok)throw new Error(data.error||"Scan failed.");
-    $("online").textContent=(data.markets||[]).length+"/3";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
+    $("online").textContent=(data.markets||[]).length+"/4";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
     const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
     renderRows(qualified.map(o=>({...o,symbol})));
     $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
