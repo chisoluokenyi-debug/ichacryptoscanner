@@ -360,6 +360,8 @@ app.get("/api/paper/state", (_req,res) => res.set("Cache-Control","no-store").js
 let paperExecutionBusy = false;
 app.post("/api/paper/reset", async (req,res) => {
   try {
+    if(paperExecutionBusy)return res.status(409).json({error:"Stop automatic mode and wait for any paper execution to finish before resetting."});
+    paperExecutionBusy=true;
     const fee=Number(req.body?.feePercentPerSide ?? 0.1);
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
@@ -372,6 +374,7 @@ app.post("/api/paper/reset", async (req,res) => {
     paperAuto.enabled=false;
     res.set("Cache-Control","no-store").json(paperSnapshot());
   } catch(e){res.status(500).json({error:e.message||"Could not initialize paper account."});}
+  finally { paperExecutionBusy=false; }
 });
 app.post("/api/paper/trade", async (req,res) => {
   try {
