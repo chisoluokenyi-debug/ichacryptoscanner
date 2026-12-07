@@ -42,7 +42,8 @@
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
       let note=(data.notice||"Read-only estimates only.")+" Showing every positive estimated net opportunity after trading fees. "+qualified.length+" profitable pairs found.";
-      if(data.binanceCooldownSeconds>0)note+=" Binance is cooling down for about "+Math.ceil(data.binanceCooldownSeconds/60)+" minute(s) after a rate limit; Bybit and OKX continue scanning.";
+      if(data.binanceWebSocketConnected)note+=" Binance WebSocket stream connected; "+(data.binanceWebSocketBooks||0)+" pair order books cached.";
+      else note+=" Binance WebSocket stream is connecting or reconnecting; Binance pairs without fresh stream data are excluded.";
       if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
       setStatus(note);
     } catch(e){showError(e.message||"Unable to scan markets.");}
