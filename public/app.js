@@ -82,10 +82,11 @@
       const net=wins+losses;
       const fees=todays.reduce((s,t)=>s+(Number(t.buyFee)||0)+(Number(t.sellFee)||0),0);
       if(daily){
-        const vals=[money(wins),money(Math.abs(losses)),money(net),d.dailyMarkToMarketPnl===null?"Waiting for fresh quotes":money(d.dailyMarkToMarketPnl),String(todays.length),money(fees)];
-        daily.innerHTML=vals.map((v,i)=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
-        const labels=["REALIZED PROFIT","REALIZED LOSS","NET REALIZED P&L","DAILY MARK-TO-MARKET","TRADES TODAY","FEES TODAY"];
-        [...daily.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=vals[i];if(i===2)el.querySelector("strong").className=net>0?"positive":net<0?"negative":"";if(i===3&&d.dailyMarkToMarketPnl!==null)el.querySelector("strong").className=Number(d.dailyMarkToMarketPnl)>0?"positive":Number(d.dailyMarkToMarketPnl)<0?"negative":"";});
+        const hasClosedTrades=todays.length>0;
+        const vals=[hasClosedTrades?money(wins):"No closed trades",hasClosedTrades?money(Math.abs(losses)):"No closed trades",hasClosedTrades?money(net):"Pending first close",d.dailyMarkToMarketPnl===null?"Waiting for fresh quotes":money(d.dailyMarkToMarketPnl),String(todays.length),hasClosedTrades?money(fees):"—"];
+        daily.innerHTML=vals.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
+        const labels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
+        [...daily.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=vals[i];if(i===2&&hasClosedTrades)el.querySelector("strong").className=net>0?"positive":net<0?"negative":"";if(i===3&&d.dailyMarkToMarketPnl!==null)el.querySelector("strong").className=Number(d.dailyMarkToMarketPnl)>0?"positive":Number(d.dailyMarkToMarketPnl)<0?"negative":"";});
       }
       if(!d.initialized){box.textContent=d.message;history.textContent="";return;}
       box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":money(d.dailyMarkToMarketPnl))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note;
@@ -97,7 +98,7 @@
 
     $("paper-auto-start")?.addEventListener("click",async()=>{const b=$("paper-auto-start");b.disabled=true;b.textContent="Starting…";try{const r=await fetch("/api/paper/auto/start",{method:"POST"});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not start automatic mode.");await paperState();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}finally{b.disabled=false;b.textContent="Start 24-hour auto paper mode";}});
     $("paper-auto-stop")?.addEventListener("click",async()=>{try{const r=await fetch("/api/paper/auto/stop",{method:"POST"});await r.json();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}});
-    paperState().catch(()=>{});paperAutoState();setInterval(paperAutoState,15000);
+    paperState().catch(()=>{});paperAutoState();setInterval(()=>{paperState().catch(()=>{});paperAutoState();},15000);
 
     setStatus("Scanner ready. Minimum target: $1.00 estimated net profit after both trading fees. Results are estimates, not guaranteed profits.");
   }
