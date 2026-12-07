@@ -3,8 +3,8 @@
   const $ = id => document.getElementById(id);
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
-  const minimumNet = budget => Number(budget) * 0.02;
-  const qualifies = (o, budget) => Number(o.net) >= minimumNet(budget);
+  const minimumNet = () => 0;
+  const qualifies = o => Number(o.net) > 0;
   let busy = false;
 
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
@@ -41,7 +41,7 @@
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
-      let note=(data.notice||"Read-only estimates only.")+" Minimum target: "+money(target)+" estimated net ("+Number(target/Number(budget)*100).toFixed(2)+"% of budget). "+qualified.length+" pairs meet target; "+((data.opportunities||[]).length-qualified.length)+" are below target.";
+      let note=(data.notice||"Read-only estimates only.")+" Showing every positive estimated net opportunity after trading fees. "+qualified.length+" profitable pairs found.";
       if(data.binanceCooldownSeconds>0)note+=" Binance is cooling down for about "+Math.ceil(data.binanceCooldownSeconds/60)+" minute(s) after a rate limit; Bybit and OKX continue scanning.";
       if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
       setStatus(note);
@@ -58,7 +58,7 @@
     renderRows(qualified.map(o=>({...o,symbol})));
     $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
     [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
-    setStatus(data.notice+" Minimum target: "+money(target)+" estimated net. "+qualified.length+" opportunity/opportunities meet target; "+((data.opportunities||[]).length-qualified.length)+" below target. "+(data.errors||[]).join("; "));
+    setStatus(data.notice+" Showing every positive estimated net opportunity after trading fees. "+qualified.length+" profitable opportunity/opportunities found. "+(data.errors||[]).join("; "));
   }
   function init(){
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
@@ -81,7 +81,7 @@
     $("paper-auto-stop")?.addEventListener("click",async()=>{try{const r=await fetch("/api/paper/auto/stop",{method:"POST"});await r.json();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}});
     paperState().catch(()=>{});paperAutoState();setInterval(paperAutoState,15000);
 
-    setStatus("Scanner ready. Minimum target is 2% estimated net profit of your trade size (for example, $2 on $100). Only opportunities meeting the target are shown.");
+    setStatus("Scanner ready. Showing every opportunity with positive estimated net profit after the configured trading fees. Results are estimates, not guaranteed profits.");
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
   window.addEventListener("error",()=>showError("Page script error. Reload and try again."));
