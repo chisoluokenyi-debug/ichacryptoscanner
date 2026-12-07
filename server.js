@@ -71,9 +71,9 @@ function startBinanceWebSocket() {
   });
 }
 
-const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve() };
-const exchangeLastRequestAt = { Bybit: 0, OKX: 0 };
-const exchangeBlockedUntil = { Bybit: 0, OKX: 0 };
+const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve(), MEXC: Promise.resolve() };
+const exchangeLastRequestAt = { Bybit: 0, OKX: 0, MEXC: 0 };
+const exchangeBlockedUntil = { Bybit: 0, OKX: 0, MEXC: 0 };
 async function throttledExchangeFetch(exchange, url, minGapMs = 300) {
   const task = exchangeQueues[exchange].then(async () => {
     const remaining = exchangeBlockedUntil[exchange] - Date.now();
@@ -134,28 +134,26 @@ function makeMarket(exchange, rawBids, rawAsks) {
 const SYMBOL_CACHE_TTL_MS = 10 * 60 * 1000;
 let bybitSpotSymbols = new Set();
 let okxSpotSymbols = new Set();
+let mexcSpotSymbols = new Set();
 let symbolDirectoryUpdatedAt = 0;
 let symbolDirectoryPromise = null;
 async function refreshSymbolDirectories() {
-  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS &&
-      bybitSpotSymbols.size && okxSpotSymbols.size) return;
+  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS && bybitSpotSymbols.size && okxSpotSymbols.size && mexcSpotSymbols.size) return;
   if (symbolDirectoryPromise) return symbolDirectoryPromise;
   symbolDirectoryPromise = (async () => {
-    const [bybitInfo, okxInfo] = await Promise.all([
+    const [bybitResult, okxResult, mexcResult] = await Promise.allSettled([
       throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000", 300),
-      throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/public/instruments?instType=SPOT", 300)
+      throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/public/instruments?instType=SPOT", 300),
+      throttledExchangeFetch("MEXC", "https://api.mexc.com/api/v3/exchangeInfo", 300)
     ]);
-    if (bybitInfo.retCode !== 0 || !Array.isArray(bybitInfo.result?.list))
-      throw new Error("Bybit spot symbol directory unavailable");
-    if (okxInfo.code !== "0" || !Array.isArray(okxInfo.data))
-      throw new Error("OKX spot symbol directory unavailable");
-    bybitSpotSymbols = new Set(bybitInfo.result.list
-      .filter(x => x.status === "Trading" && x.quoteCoin === "USDT")
-      .map(x => x.symbol));
-    okxSpotSymbols = new Set(okxInfo.data
-      .filter(x => x.state === "live" && x.quoteCcy === "USDT")
-      .map(x => String(x.instId || "").replace(/-/g, "")));
+    if (bybitResult.status === "fulfilled" && bybitResult.value.retCode === 0 && Array.isArray(bybitResult.value.result?.list))
+      bybitSpotSymbols = new Set(bybitResult.value.result.list.filter(x => x.status === "Trading" && x.quoteCoin === "USDT").map(x => x.symbol));
+    if (okxResult.status === "fulfilled" && okxResult.value.code === "0" && Array.isArray(okxResult.value.data))
+      okxSpotSymbols = new Set(okxResult.value.data.filter(x => x.state === "live" && x.quoteCcy === "USDT").map(x => String(x.instId || "").replace(/-/g, "")));
+    if (mexcResult.status === "fulfilled" && Array.isArray(mexcResult.value.symbols))
+      mexcSpotSymbols = new Set(mexcResult.value.symbols.filter(x => x.quoteAsset === "USDT" && (x.status === "1" || x.status === 1 || x.status === "ENABLED" || x.isSpotTradingAllowed === true)).map(x => String(x.symbol || "").toUpperCase()));
     symbolDirectoryUpdatedAt = Date.now();
+    if (!bybitSpotSymbols.size && !okxSpotSymbols.size && !mexcSpotSymbols.size) throw new Error("Bybit, OKX and MEXC spot symbol directories are unavailable.");
   })().finally(() => { symbolDirectoryPromise = null; });
   return symbolDirectoryPromise;
 }
@@ -181,17 +179,21 @@ async function bybit(symbol) {
 }
 async function okx(symbol) {
   await refreshSymbolDirectories();
-  if (!okxSpotSymbols.has(symbol)) {
-    const error = new Error("Pair is not listed for OKX USDT spot");
-    error.unsupported = true;
-    throw error;
-  }
+  if (!okxSpotSymbols.has(symbol)) { const error = new Error("Pair is not listed for OKX USDT spot"); error.unsupported = true; throw error; }
   const instId = symbol.replace(/USDT$/, "-USDT");
   const book = await throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/market/books?instId=" + encodeURIComponent(instId) + "&sz=100", 300);
   if (book.code !== "0" || !book.data?.[0]) throw new Error(book.msg || "OKX order book unavailable");
   return makeMarket("OKX", book.data[0].bids, book.data[0].asks);
 }
-const EXCHANGES = [binance, bybit, okx];
+async function mexc(symbol) {
+  await refreshSymbolDirectories();
+  if (!mexcSpotSymbols.has(symbol)) { const error = new Error("Pair is not listed for MEXC USDT spot"); error.unsupported = true; throw error; }
+  const book = await throttledExchangeFetch("MEXC", "https://api.mexc.com/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100", 300);
+  if (!Array.isArray(book.bids) || !Array.isArray(book.asks)) throw new Error(book.msg || "MEXC order book unavailable");
+  return makeMarket("MEXC", book.bids, book.asks);
+}
+const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
+const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 1.25; // Paper-only estimated net threshold; never a guarantee.
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2; // Virtual account mark-to-market daily stop.
@@ -199,7 +201,7 @@ const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.20;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.10;
-const PAPER_BUILD_VERSION = "2026-12-07-safety-guards-v3";
+const PAPER_BUILD_VERSION = "2026-12-07-mexc-paper-v1";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -233,7 +235,7 @@ function depthSell(levels, quantity) {
 async function scanSymbol(symbol, budget, feeRate) {
   const settled = await Promise.allSettled(EXCHANGES.map(fn => fn(symbol)));
   const markets = settled.filter(x => x.status === "fulfilled").map(x => x.value);
-  const errors = settled.map((x, i) => x.status === "rejected" && !x.reason?.unsupported && !x.reason?.pending ? ({ exchange: ["Binance","Bybit","OKX"][i], message: x.reason?.message || "Unavailable" }) : null).filter(Boolean);
+  const errors = settled.map((x, i) => x.status === "rejected" && !x.reason?.unsupported && !x.reason?.pending ? ({ exchange: EXCHANGE_NAMES[i], message: x.reason?.message || "Unavailable" }) : null).filter(Boolean);
   const opportunities = [];
   for (const buy of markets) for (const sell of markets) {
     if (buy.exchange === sell.exchange) continue;
@@ -566,7 +568,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(_req,res)=>{
   const {markets,errors}=await getPaperMarkets("BTCUSDT");
   if(markets.length<2)return res.status(503).json({error:"Cannot start: fewer than two fresh exchange books are available.",details:errors});
