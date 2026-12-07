@@ -362,9 +362,9 @@ app.post("/api/paper/trade", async (req,res) => {
     if(!Number.isFinite(budget)||budget<1||budget>25)return res.status(400).json({error:"Paper trade size must be between 1 and 25 USDT."});
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
+    paperAccount.feePercentPerSide=fee;
     const risk=updatePaperRisk(markets);
     if(!risk.ok)return res.status(409).json({error:risk.reason || "Paper trading paused: fresh market risk check unavailable.",details:errors,risk:paperRiskStatus()});
-    paperAccount.feePercentPerSide=fee;
     const routes=[];
     for(const buy of markets)for(const sell of markets){
       if(buy.exchange===sell.exchange)continue;
