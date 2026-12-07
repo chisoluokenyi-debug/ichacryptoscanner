@@ -186,6 +186,7 @@ async function okx(symbol) {
   return makeMarket("OKX", book.data[0].bids, book.data[0].asks);
 }
 const EXCHANGES = [binance, bybit, okx];
+const MIN_NET_PROFIT_USDT = 1; // Minimum estimated net profit after both trading fees.
 
 function depthQuote(levels, budget) {
   let remaining = budget, base = 0, quote = 0;
@@ -246,7 +247,7 @@ async function pool(items, limit, fn) {
 // Start one combined Binance depth stream for all configured spot pairs.
 startBinanceWebSocket();
 
-app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
+app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
@@ -254,7 +255,7 @@ app.get("/api/scan", async (req,res) => {
   if(!/^[A-Z0-9]{2,15}USDT$/.test(symbol)) return res.status(400).json({error:"Use a USDT spot pair such as BTCUSDT or ETHUSDT."});
   const result=await scanSymbol(symbol,cfg.budget,cfg.feeRate);
   const markets=result.markets;
-  const opp=result.best ? [result.best] : [];
+  const opp=result.best && result.best.net >= MIN_NET_PROFIT_USDT ? [result.best] : [];
   res.set("Cache-Control","no-store");
   res.json({symbol,budget:cfg.budget,feePercentPerSide:cfg.fee,checkedAt:new Date().toISOString(),markets,opportunities:opp,errors:result.errors.map(e=>e.exchange+": "+e.message),notice:"Read-only estimate using visible order-book depth. Fees applied on both sides. Assumes funds and inventory already exist on both exchanges. Excludes withdrawal/network fees, taxes, latency, slippage beyond sampled depth and price movement. No trades are placed."});
 });
@@ -264,18 +265,18 @@ app.get("/api/scan-all", async (req,res) => {
   const symbols=requested.length?Array.from(new Set(requested)):PAIRS;
   if(symbols.length>60 || symbols.some(s=>!PAIRS.includes(s))) return res.status(400).json({error:"Choose up to 60 supported pairs from /api/pairs."});
   const results=await pool(symbols,4,s=>scanSymbol(s,cfg.budget,cfg.feeRate));
-  const ranked=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net);
+  const ranked=results.filter(r=>r.best && r.best.net >= MIN_NET_PROFIT_USDT).map(r=>r.best).sort((a,b)=>b.net-a.net);
   const allErrors=results.flatMap(r=>r.errors.map(e=>({symbol:r.symbol,exchange:e.exchange,message:e.message})));
   res.set("Cache-Control","no-store");
   res.json({
     checkedAt:new Date().toISOString(),budget:cfg.budget,feePercentPerSide:cfg.fee,
-    scanned:results.length,profitable:ranked.filter(o=>o.net>0).length,
+    scanned:results.length,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,profitable:ranked.length,
     exchangesOnline:[...new Set(results.flatMap(r=>r.exchangesOnline))],
     opportunities:ranked,results,errors:allErrors,
     binanceWebSocketConnected:binanceWsConnected,
     binanceWebSocketBooks:binanceBooks.size,
     binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,
-    notice:"Ranked read-only estimates from live WebSocket order-book depth. Binance uses a combined partial-depth stream rather than repeated REST polling to reduce request weight and avoid further REST IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
+    notice:"Minimum estimated net profit target: $1.00 USDT after both trading fees. Ranked read-only estimates from live WebSocket order-book depth. Binance uses a combined partial-depth stream rather than repeated REST polling to reduce request weight and avoid further REST IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
   });
 });
 
@@ -337,7 +338,7 @@ app.post("/api/paper/trade", async (req,res) => {
     }
     routes.sort((a,b)=>b.pnl-a.pnl);
     const best=routes[0];
-    if(!best) return res.status(409).json({error:"No complete simulated route is available with the current virtual balances and visible depth.",details:errors});
+    if(!best || best.pnl < MIN_NET_PROFIT_USDT) return res.status(409).json({error:"No simulated route meets the $1.00 minimum net-profit target after fees.",details:errors,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT});
     const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best, quantity=bought.base;
     const buyTotal=bought.quote+buyFee,sellNet=sold.quote-sellFee;
     paperAccount.cash[buy.exchange]-=buyTotal;
@@ -374,7 +375,7 @@ async function executeAutoPaperBTC() {
   }
   routes.sort((a,b)=>b.pnl-a.pnl);
   const best=routes[0];
-  if(!best||best.pnl<=0) return {skipped:"No positive, fully fillable BTC route after fees.",errors};
+  if(!best||best.pnl<MIN_NET_PROFIT_USDT) return {skipped:"No fully fillable BTC route meets the $1.00 minimum net-profit target after fees.",minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,errors};
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -394,7 +395,7 @@ async function runAutomaticCycle() {
     paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     const btc=results.find(r=>r.symbol==="BTCUSDT");
-    if(btc?.best?.net>0) await executeAutoPaperBTC();
+    if(btc?.best?.net>=MIN_NET_PROFIT_USDT) await executeAutoPaperBTC();
     paperAuto.lastError=null;
   } catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
   finally{paperAuto.running=false;}
@@ -403,7 +404,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store").json({...paperAuto,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs; automatic paper execution is BTCUSDT only; minimum estimated net profit target is $1.00 after fees."}));
 app.post("/api/paper/auto/start",async(_req,res)=>{
   if(!paperAccount){
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
