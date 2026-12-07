@@ -66,12 +66,12 @@
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
     
-    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store"});const d=await r.json();const el=$("paper-auto-status");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.lastError?" Error: "+d.lastError:"");}catch(e){}};
+    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store"});const d=await r.json();const el=$("paper-auto-status");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.dailyMarkToMarketPnl===null?" · Risk P&L pending":" · Daily MTM "+money(d.dailyMarkToMarketPnl))+(d.lastError?" Error: "+d.lastError:"");}catch(e){}};
     const paperState=async()=>{
       const r=await fetch("/api/paper/state",{cache:"no-store"});const d=await r.json();
       const box=$("paper-state"),history=$("paper-history");
       if(!d.initialized){box.textContent=d.message;history.textContent="";return;}
-      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · Simulated net P&L: "+money(d.realizedPnl)+". "+d.note;
+      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · Realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":money(d.dailyMarkToMarketPnl))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note;
       history.innerHTML=(d.trades||[]).slice(0,8).map(()=>'<div class="paper-trade"><span></span><b></b><strong></strong></div>').join("");
       [...history.children].forEach((el,i)=>{const t=d.trades[i];el.children[0].textContent=new Date(t.at).toLocaleString();el.children[1].textContent=Number(t.quantity).toFixed(8)+" BTC · "+t.buy+" → "+t.sell+(t.automatic?" · AUTO":"");el.children[2].textContent=money(t.netPnl);el.children[2].className=t.netPnl>=0?"positive":"negative";});
     };
