@@ -15,14 +15,14 @@ const PAIRS = [
   "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
 ];
 // Persist the currently reported Binance IP-ban expiry across Render restarts.
-let binanceBlockedUntil = 0;
+// Conservative startup cooldown after the previously reported Binance IP ban.
+// Binance stays paused for 72 hours after each process start, then resumes automatically.
+// If Binance reports a newer ban, fetchJson extends the cooldown from the exchange response.
+const BINANCE_STARTUP_COOLDOWN_MS = Math.max(1, Number(process.env.BINANCE_STARTUP_COOLDOWN_HOURS || 72)) * 60 * 60 * 1000;
+let binanceBlockedUntil = Date.now() + BINANCE_STARTUP_COOLDOWN_MS;
 let binanceQueue = Promise.resolve();
 let lastBinanceRequestAt = 0;
 const BINANCE_MIN_REQUEST_GAP_MS = 500;
-// A previous live health check showed a Binance IP-ban window still active after restart.
-// Keep Binance paused until that window has safely elapsed; this flag prevents restart from bypassing it.
-const BINANCE_MANUALLY_PAUSED = true;
-
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 async function throttledBinanceFetch(url) {
   const task = binanceQueue.then(async () => {
@@ -105,7 +105,6 @@ function makeMarket(exchange, rawBids, rawAsks) {
 }
 
 async function binance(symbol) {
-  if (BINANCE_MANUALLY_PAUSED) throw new Error("Binance temporarily paused while the previously reported IP-ban window expires; no request sent");
   if (Date.now() < binanceBlockedUntil) {
     const wait = Math.ceil((binanceBlockedUntil - Date.now()) / 1000);
     throw new Error("Binance cooling down after rate limit; retry in about " + wait + " seconds");
@@ -183,7 +182,7 @@ async function pool(items, limit, fn) {
   await Promise.all(Array.from({length:Math.min(limit,items.length)}, worker)); return out;
 }
 
-app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),binanceTemporarilyPaused:BINANCE_MANUALLY_PAUSED,binanceRequestGapMs:BINANCE_MIN_REQUEST_GAP_MS}));
+app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),binanceTemporarilyPaused:Date.now()<binanceBlockedUntil,binanceResumeAt:new Date(binanceBlockedUntil).toISOString(),binanceRequestGapMs:BINANCE_MIN_REQUEST_GAP_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
