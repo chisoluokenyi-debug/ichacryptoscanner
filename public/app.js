@@ -3,6 +3,11 @@
   const $ = id => document.getElementById(id);
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
+  const localDayKey = date => {
+    const parts = new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Lagos",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part=>[part.type,part.value]));
+    return values.year+"-"+values.month+"-"+values.day;
+  };
   const minimumNet = () => 1;
   const qualifies = o => Number(o.net) >= minimumNet();
   let busy = false;
@@ -66,12 +71,12 @@
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
     
-    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store"});const d=await r.json();const el=$("paper-auto-status");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.dailyMarkToMarketPnl===null?" · Risk P&L pending":" · Daily MTM "+money(d.dailyMarkToMarketPnl))+(d.lastError?" Error: "+d.lastError:"");}catch(e){}};
+    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store"});const d=await r.json();const el=$("paper-auto-status");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.dailyMarkToMarketPnl===null?" · Risk P&L pending":" · Daily MTM "+money(d.dailyMarkToMarketPnl))+" · Lagos day (WAT) · max spread "+(d.maxPaperSpreadPct??0.20)+"% · move guard "+(d.maxBtcMovePctBetweenScans??0.50)+"% · slippage reserve "+(d.slippageReservePerSidePct??0.10)+"%/side"+(d.lastError?" · "+d.lastError:"");}catch(e){}};
     const paperState=async()=>{
       const r=await fetch("/api/paper/state",{cache:"no-store"});const d=await r.json();
       const box=$("paper-state"),history=$("paper-history"),daily=$("paper-daily-summary");
-      const today=new Date().toISOString().slice(0,10);
-      const todays=(d.trades||[]).filter(t=>String(t.at||"").slice(0,10)===today);
+      const today=localDayKey(new Date());
+      const todays=(d.trades||[]).filter(t=>t.at && localDayKey(new Date(t.at))===today);
       const wins=todays.reduce((s,t)=>s+Math.max(0,Number(t.netPnl)||0),0);
       const losses=todays.reduce((s,t)=>s+Math.min(0,Number(t.netPnl)||0),0);
       const net=wins+losses;
