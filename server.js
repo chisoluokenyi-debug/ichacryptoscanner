@@ -411,6 +411,7 @@ async function refreshPaperMarkToMarket() {
     const { markets, errors } = await getPaperMarkets("BTCUSDT");
     const risk = updatePaperRisk(markets);
     paperMarkRefreshAt = Date.now();
+    if (risk.ok) await persistPaperAccount();
     return { ...risk, errors };
   })().finally(() => { paperMarkRefreshPromise = null; });
   return paperMarkRefreshPromise;
