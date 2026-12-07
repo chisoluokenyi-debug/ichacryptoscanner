@@ -355,7 +355,28 @@ function paperSnapshot() {
     trades:paperAccount.trades,startedAt:paperAccount.startedAt,
     note:"Virtual balances only. Daily loss stop uses current virtual account equity marked at fresh exchange bids after estimated sell fees. Account resets if the service restarts."};
 }
-app.get("/api/paper/state", (_req,res) => res.set("Cache-Control","no-store").json(paperSnapshot()));
+let paperMarkRefreshAt = 0;
+let paperMarkRefreshPromise = null;
+async function refreshPaperMarkToMarket() {
+  if (!paperAccount) return { ok: false, reason: "Paper account is not initialized." };
+  if (paperMarkRefreshPromise) return paperMarkRefreshPromise;
+  if (Date.now() - paperMarkRefreshAt < 10000) return { ok: true, cached: true };
+  paperMarkRefreshPromise = (async () => {
+    const { markets, errors } = await getPaperMarkets("BTCUSDT");
+    const risk = updatePaperRisk(markets);
+    paperMarkRefreshAt = Date.now();
+    return { ...risk, errors };
+  })().finally(() => { paperMarkRefreshPromise = null; });
+  return paperMarkRefreshPromise;
+}
+app.get("/api/paper/state", async (_req,res) => {
+  const refresh = await refreshPaperMarkToMarket().catch(error => ({ ok:false, reason:error.message || "Quote refresh failed." }));
+  const snapshot = paperSnapshot();
+  snapshot.dailyMarkToMarketStale = !!paperAccount && !refresh.ok;
+  snapshot.dailyMarkToMarketQuoteAt = paperAccount?.dailyRisk?.updatedAt || null;
+  snapshot.dailyMarkToMarketRefreshError = refresh.ok ? null : (refresh.reason || refresh.errors?.join("; ") || "Fresh quotes unavailable.");
+  res.set("Cache-Control","no-store").json(snapshot);
+});
 
 let paperExecutionBusy = false;
 app.post("/api/paper/reset", async (req,res) => {
