@@ -305,17 +305,25 @@ app.get("/api/scan-all", async (req,res) => {
 });
 
 let paperAccount = null;
-const SUPABASE_URL = String(process.env.SUPABASE_URL || "").replace(/\\/+$/, "");
+const SUPABASE_URL = String(process.env.SUPABASE_URL || "").replace(new RegExp("/+$"), "");
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+let paperLedgerReady = false;
 async function persistPaperAccount() {
   if (!paperAccount || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return { ok:false, configured:false };
-  const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
-    method:"POST",
-    headers:{ apikey:SUPABASE_SERVICE_ROLE_KEY, Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY, "Content-Type":"application/json", Prefer:"resolution=merge-duplicates,return=minimal" },
-    body:JSON.stringify({ id:"primary", state:{account:paperAccount}, updated_at:new Date().toISOString() })
-  });
-  if (!response.ok) throw new Error("Paper ledger save failed (HTTP "+response.status+").");
-  return {ok:true,configured:true};
+  try {
+    const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
+      method:"POST",
+      headers:{ apikey:SUPABASE_SERVICE_ROLE_KEY, Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY, "Content-Type":"application/json", Prefer:"resolution=merge-duplicates,return=minimal" },
+      body:JSON.stringify({ id:"primary", state:{account:paperAccount}, updated_at:new Date().toISOString() })
+    });
+    if (!response.ok) throw new Error("Paper ledger save failed (HTTP "+response.status+").");
+    paperLedgerReady = true;
+    return {ok:true,configured:true};
+  } catch (error) {
+    paperLedgerReady = false;
+    console.warn(error.message || error);
+    return {ok:false,configured:true,error:error.message || "Paper ledger save failed."};
+  }
 }
 async function restorePaperAccount() {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -327,6 +335,7 @@ async function restorePaperAccount() {
   });
   if (!response.ok) throw new Error("Paper ledger restore failed (HTTP "+response.status+").");
   const rows = await response.json();
+  paperLedgerReady = true;
   const account = rows?.[0]?.state?.account;
   if (account && account.cash && account.coin && Array.isArray(account.trades)) {
     paperAccount = account;
@@ -389,7 +398,7 @@ function paperSnapshot() {
     exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.coin,
     initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,
     trades:paperAccount.trades,startedAt:paperAccount.startedAt,
-    persistenceEnabled:!!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY),
+    persistenceEnabled:paperLedgerReady,
     note:(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) ? "Virtual balances only. Paper account and trade history are saved to Supabase." : "Virtual balances only. Ledger storage is not connected; account resets if the service restarts. Set SUPABASE_SERVICE_ROLE_KEY in Render."};
 }
 let paperMarkRefreshAt = 0;
