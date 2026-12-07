@@ -24,7 +24,7 @@
   }
   async function scanAll() {
     if(busy)return; busy=true;
-    const btn=$("scan"); if(btn){btn.disabled=true;btn.textContent="Scanning 60 coins…";}
+    const btn=$("scan"); if(btn){btn.disabled=true;btn.textContent="Scanning configured pairs…";}
     renderRows([]);
     const timeout=setTimeout(()=>{},120000);
     try {
@@ -46,7 +46,7 @@
       if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
       setStatus(note);
     } catch(e){showError(e.message||"Unable to scan markets.");}
-    finally {clearTimeout(timeout);busy=false;if(btn){btn.disabled=false;btn.textContent="Scan all 60 coins";}}
+    finally {clearTimeout(timeout);busy=false;if(btn){btn.disabled=false;btn.textContent="Scan 60 configured pairs";}}
   }
   async function scanSingle() {
     const symbol=$("symbol")?.value.trim().toUpperCase()||"BTCUSDT";
