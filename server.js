@@ -14,11 +14,9 @@ const PAIRS = [
   "XLMUSDT","EOSUSDT","HBARUSDT","SANDUSDT","MANAUSDT","THETAUSDT","RUNEUSDT","IMXUSDT","STXUSDT","ZECUSDT",
   "DYDXUSDT","ENAUSDT","PENDLEUSDT","ORDIUSDT","JTOUSDT","PYTHUSDT","WLDUSDT","ONDOUSDT","TAOUSDT","KASUSDT"
 ];
-// Persist the currently reported Binance IP-ban expiry across Render restarts.
-// Conservative startup cooldown after the previously reported Binance IP ban.
-// Binance stays paused for 72 hours after each process start, then resumes automatically.
-// If Binance reports a newer ban, fetchJson extends the cooldown from the exchange response.
-const BINANCE_STARTUP_COOLDOWN_MS = Math.max(1, Number(process.env.BINANCE_STARTUP_COOLDOWN_HOURS || 72)) * 60 * 60 * 1000;
+// Do not impose an arbitrary startup cooldown. Pause only when Binance itself
+// reports an active rate limit/IP ban; fetchJson then records the exchange expiry.
+const BINANCE_STARTUP_COOLDOWN_MS = Math.max(0, Number(process.env.BINANCE_STARTUP_COOLDOWN_HOURS || 0)) * 60 * 60 * 1000;
 let binanceBlockedUntil = Date.now() + BINANCE_STARTUP_COOLDOWN_MS;
 let binanceQueue = Promise.resolve();
 let lastBinanceRequestAt = 0;
