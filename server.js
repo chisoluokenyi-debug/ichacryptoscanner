@@ -138,7 +138,7 @@ let mexcSpotSymbols = new Set();
 let symbolDirectoryUpdatedAt = 0;
 let symbolDirectoryPromise = null;
 async function refreshSymbolDirectories() {
-  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS && bybitSpotSymbols.size && okxSpotSymbols.size && mexcSpotSymbols.size) return;
+  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS && (bybitSpotSymbols.size || okxSpotSymbols.size || mexcSpotSymbols.size)) return;
   if (symbolDirectoryPromise) return symbolDirectoryPromise;
   symbolDirectoryPromise = (async () => {
     const [bybitResult, okxResult, mexcResult] = await Promise.allSettled([
