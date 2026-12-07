@@ -36,6 +36,28 @@ async function throttledBinanceFetch(url) {
   return task;
 }
 
+const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve() };
+const exchangeLastRequestAt = { Bybit: 0, OKX: 0 };
+const exchangeBlockedUntil = { Bybit: 0, OKX: 0 };
+async function throttledExchangeFetch(exchange, url, minGapMs = 300) {
+  const task = exchangeQueues[exchange].then(async () => {
+    const remaining = exchangeBlockedUntil[exchange] - Date.now();
+    if (remaining > 0) throw new Error(exchange + " cooling down after rate limit; retry in about " + Math.ceil(remaining / 1000) + " seconds");
+    const gap = minGapMs - (Date.now() - exchangeLastRequestAt[exchange]);
+    if (gap > 0) await wait(gap);
+    exchangeLastRequestAt[exchange] = Date.now();
+    try {
+      return await fetchJson(url);
+    } catch (error) {
+      const message = String(error.message || error);
+      if (/HTTP 429|rate limit|too many requests/i.test(message)) exchangeBlockedUntil[exchange] = Date.now() + 60 * 1000;
+      throw error;
+    }
+  });
+  exchangeQueues[exchange] = task.catch(() => {});
+  return task;
+}
+
 async function fetchJson(url, timeoutMs = 5000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -89,13 +111,13 @@ async function binance(symbol) {
   return makeMarket("Binance", book.bids, book.asks);
 }
 async function bybit(symbol) {
-  const book = await fetchJson("https://api.bybit.com/v5/market/orderbook?category=spot&symbol=" + encodeURIComponent(symbol) + "&limit=100");
+  const book = await throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/orderbook?category=spot&symbol=" + encodeURIComponent(symbol) + "&limit=100", 300);
   if (book.retCode !== 0 || !book.result?.b || !book.result?.a) throw new Error(book.retMsg || "Bybit order book unavailable");
   return makeMarket("Bybit", book.result.b, book.result.a);
 }
 async function okx(symbol) {
   const instId = symbol.replace(/USDT$/, "-USDT");
-  const book = await fetchJson("https://www.okx.com/api/v5/market/books?instId=" + encodeURIComponent(instId) + "&sz=100");
+  const book = await throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/market/books?instId=" + encodeURIComponent(instId) + "&sz=100", 300);
   if (book.code !== "0" || !book.data?.[0]) throw new Error(book.msg || "OKX order book unavailable");
   return makeMarket("OKX", book.data[0].bids, book.data[0].asks);
 }
