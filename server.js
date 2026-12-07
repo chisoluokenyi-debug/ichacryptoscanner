@@ -18,23 +18,54 @@ const PAIRS = [
 // reports an active rate limit/IP ban; fetchJson then records the exchange expiry.
 const BINANCE_STARTUP_COOLDOWN_MS = Math.max(0, Number(process.env.BINANCE_STARTUP_COOLDOWN_HOURS || 0)) * 60 * 60 * 1000;
 let binanceBlockedUntil = Date.now() + BINANCE_STARTUP_COOLDOWN_MS;
-let binanceQueue = Promise.resolve();
-let lastBinanceRequestAt = 0;
-const BINANCE_MIN_REQUEST_GAP_MS = 500;
+const WebSocket = require("ws");
+const BINANCE_WS_STALE_MS = 15000;
+const binanceBooks = new Map();
+let binanceWs = null;
+let binanceWsConnected = false;
+let binanceWsLastMessageAt = null;
+let binanceWsReconnectDelay = 5000;
 function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-async function throttledBinanceFetch(url) {
-  const task = binanceQueue.then(async () => {
-    const remaining = BINANCE_MIN_REQUEST_GAP_MS - (Date.now() - lastBinanceRequestAt);
-    if (remaining > 0) await wait(remaining);
-    if (Date.now() < binanceBlockedUntil) {
-      throw new Error("Binance cooling down after rate limit; retry in about " +
-        Math.ceil((binanceBlockedUntil - Date.now()) / 1000) + " seconds");
-    }
-    lastBinanceRequestAt = Date.now();
-    return fetchJson(url);
+function startBinanceWebSocket() {
+  if (binanceWs && (binanceWs.readyState === WebSocket.OPEN || binanceWs.readyState === WebSocket.CONNECTING)) return;
+  const streams = PAIRS.map(symbol => symbol.toLowerCase() + "@depth20@100ms").join("/");
+  const url = "wss://stream.binance.com:9443/stream?streams=" + streams;
+  const socket = new WebSocket(url, { handshakeTimeout: 10000 });
+  binanceWs = socket;
+  socket.on("open", () => {
+    binanceWsConnected = true;
+    binanceWsReconnectDelay = 5000;
+    console.log("Binance WebSocket depth stream connected for " + PAIRS.length + " pairs");
   });
-  binanceQueue = task.catch(() => {});
-  return task;
+  socket.on("message", raw => {
+    try {
+      const envelope = JSON.parse(raw.toString());
+      const symbol = String(envelope.stream || "").split("@")[0].toUpperCase();
+      const data = envelope.data || {};
+      const bids = data.bids || data.b;
+      const asks = data.asks || data.a;
+      if (!PAIRS.includes(symbol) || !Array.isArray(bids) || !Array.isArray(asks)) return;
+      const market = makeMarket("Binance", bids, asks);
+      const updatedAt = Date.now();
+      binanceBooks.set(symbol, { market, updatedAt });
+      binanceWsLastMessageAt = updatedAt;
+    } catch (error) {
+      console.warn("Ignoring invalid Binance WebSocket depth update:", error.message || error);
+    }
+  });
+  socket.on("close", (code, reason) => {
+    if (binanceWs === socket) binanceWs = null;
+    binanceWsConnected = false;
+    console.warn("Binance WebSocket closed:", code, reason?.toString() || "");
+    const delay = binanceWsReconnectDelay;
+    binanceWsReconnectDelay = Math.min(60000, binanceWsReconnectDelay * 2);
+    const timer = setTimeout(startBinanceWebSocket, delay);
+    timer.unref?.();
+  });
+  socket.on("error", error => {
+    binanceWsConnected = false;
+    console.warn("Binance WebSocket error:", error.message || error);
+  });
 }
 
 const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve() };
@@ -103,13 +134,11 @@ function makeMarket(exchange, rawBids, rawAsks) {
 }
 
 async function binance(symbol) {
-  if (Date.now() < binanceBlockedUntil) {
-    const wait = Math.ceil((binanceBlockedUntil - Date.now()) / 1000);
-    throw new Error("Binance cooling down after rate limit; retry in about " + wait + " seconds");
+  const cached = binanceBooks.get(symbol);
+  if (!cached || Date.now() - cached.updatedAt > BINANCE_WS_STALE_MS) {
+    throw new Error("Binance WebSocket order book is not fresh for " + symbol + "; waiting for stream data");
   }
-  const book = await throttledBinanceFetch("https://api.binance.com/api/v3/depth?symbol=" + encodeURIComponent(symbol) + "&limit=100");
-  if (book.code || !book.bids || !book.asks) throw new Error(book.msg || "Binance order book unavailable");
-  return makeMarket("Binance", book.bids, book.asks);
+  return cached.market;
 }
 async function bybit(symbol) {
   const book = await throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/orderbook?category=spot&symbol=" + encodeURIComponent(symbol) + "&limit=100", 300);
@@ -180,7 +209,10 @@ async function pool(items, limit, fn) {
   await Promise.all(Array.from({length:Math.min(limit,items.length)}, worker)); return out;
 }
 
-app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),binanceTemporarilyPaused:Date.now()<binanceBlockedUntil,binanceResumeAt:new Date(binanceBlockedUntil).toISOString(),binanceRequestGapMs:BINANCE_MIN_REQUEST_GAP_MS}));
+// Start one combined Binance depth stream for all configured spot pairs.
+startBinanceWebSocket();
+
+app.get("/api/health", (_req,res) => res.json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
@@ -206,8 +238,10 @@ app.get("/api/scan-all", async (req,res) => {
     scanned:results.length,profitable:ranked.filter(o=>o.net>0).length,
     exchangesOnline:[...new Set(results.flatMap(r=>r.exchangesOnline))],
     opportunities:ranked,results,errors:allErrors,
-    binanceCooldownSeconds:Math.max(0,Math.ceil((binanceBlockedUntil-Date.now())/1000)),
-    notice:"Ranked read-only estimates from visible order-book depth. Binance requests are serialized and rate-limited to reduce repeat IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
+    binanceWebSocketConnected:binanceWsConnected,
+    binanceWebSocketBooks:binanceBooks.size,
+    binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,
+    notice:"Ranked read-only estimates from live WebSocket order-book depth. Binance uses a combined partial-depth stream rather than repeated REST polling to reduce request weight and avoid further REST IP bans. Only pairs with enough depth on both sides appear. Fee is applied on buy and sell. Assumes funds and inventory are already available on both exchanges. Excludes withdrawal/network fees, taxes, latency, fee-tier differences and future price movement. Verify live prices and your actual fees. No trades are placed."
   });
 });
 
