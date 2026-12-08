@@ -77,6 +77,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const signupButton = $("cust-signup");
     const loginButton = $("cust-login");
+    const resetButton = $("cust-reset");
 
     signupButton?.addEventListener("click", async () => {
       const email = $("cust-email").value.trim().toLowerCase();
@@ -118,6 +119,25 @@
       } finally {
         loginButton.disabled = false;
         loginButton.textContent = "Sign in";
+      }
+    });
+
+    resetButton?.addEventListener("click", async () => {
+      const email = $("cust-email").value.trim().toLowerCase();
+      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        status("Enter your registered email address first.");
+        return;
+      }
+      resetButton.disabled = true;
+      resetButton.textContent = "Sending reset email…";
+      try {
+        await authRequest("recover", { email });
+        status("If an account exists for " + email + ", Supabase has sent a password reset email. Check your inbox and spam folder.");
+      } catch (error) {
+        status(error.message);
+      } finally {
+        resetButton.disabled = false;
+        resetButton.textContent = "Forgot password?";
       }
     });
 
