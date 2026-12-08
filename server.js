@@ -721,7 +721,7 @@ app.post("/api/customer/register", async (req,res) => {
 
 async function customerAuth(req,res,next) {
   try {
-    const token=(req.get("authorization")||"").replace(/^Bearer\\s+/i,"").trim();
+    const token=(req.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
     if(!token) return res.status(401).json({error:"Sign in to continue."});
     const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
     const service=process.env.SUPABASE_SERVICE_ROLE_KEY;
