@@ -1,15 +1,6 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  let ownerControlKey = "";
-  const adminHeaders = () => ({ "Content-Type":"application/json", "X-Admin-Key": $("paper-admin-key")?.value.trim() || ownerControlKey });
-  const requestOwnerKey = () => {
-    if (ownerControlKey) return true;
-    const entered = window.prompt("Enter the owner control key to control automatic paper mode.");
-    if (!entered) return false;
-    ownerControlKey = entered.trim();
-    return !!ownerControlKey;
-  };
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
   const localDayKey = date => {
@@ -24,8 +15,8 @@
     const daily=$("paper-daily-summary"), totals=$("paper-total-summary"), status=$("paper-pnl-status");
     const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
     const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
-    const dailyValues=mode==="locked"?Array(6).fill("Locked"):["$0.0000","$0.0000","$0.0000","Not started","0","$0.0000"];
-    const totalValues=mode==="locked"?Array(5).fill("Locked"):["$0.0000","$0.0000","$0.0000","Not started","Not started"];
+    const dailyValues=mode==="locked"?Array(6).fill("Locked"):["—","—","—","Not started","—","—"];
+    const totalValues=mode==="locked"?Array(5).fill("Locked"):["—","—","—","Not started","Not started"];
     for(const [grid,labels,values] of [[daily,dailyLabels,dailyValues],[totals,totalLabels,totalValues]]) {
       if(!grid)continue;
       grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
