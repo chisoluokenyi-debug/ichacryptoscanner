@@ -789,6 +789,47 @@ app.get("/api/customer/me", customerAuth, (req,res) => {
   res.set("Cache-Control","no-store").json({ok:true,user:{id:req.customer.id,email:req.customer.email}});
 });
 
+// Customer-facing read-only summary. The owner key remains required for all paper controls.
+// This is the shared platform paper account, not an individual customer's money or earnings.
+app.get("/api/customer/paper-summary", customerAuth, async (req,res) => {
+  try {
+    if (!paperAccount) return res.set("Cache-Control","no-store").json({
+      initialized:false,
+      message:"The platform paper account has not been started yet.",
+      persistenceEnabled:paperLedgerStatus().connected
+    });
+    const refresh = await refreshPaperMarkToMarket().catch(error => ({ok:false,reason:error.message || "Quote refresh failed."}));
+    const trades = Array.isArray(paperAccount.trades) ? paperAccount.trades : [];
+    const today = paperLocalDayKey();
+    const todays = trades.filter(t => t.at && paperLocalDayKey(new Date(t.at)) === today);
+    const sumProfit = list => list.reduce((sum,t)=>sum+Math.max(0,Number(t.netPnl)||0),0);
+    const sumLoss = list => list.reduce((sum,t)=>sum+Math.max(0,-(Number(t.netPnl)||0)),0);
+    const dailyFees = todays.reduce((sum,t)=>sum+(Number(t.buyFee)||0)+(Number(t.sellFee)||0),0);
+    const snapshot = paperSnapshot();
+    res.set("Cache-Control","no-store").json({
+      initialized:true,
+      mode:"SHARED PLATFORM PAPER SIMULATION",
+      dailyRealizedProfit:sumProfit(todays),
+      dailyRealizedLoss:sumLoss(todays),
+      dailyNetRealizedPnl:todays.reduce((sum,t)=>sum+(Number(t.netPnl)||0),0),
+      dailyMarkToMarketPnl:snapshot.dailyMarkToMarketPnl,
+      dailyMarkToMarketStale:!refresh.ok,
+      dailyMarkToMarketUpdatedAt:snapshot.dailyRiskUpdatedAt,
+      tradesToday:todays.length,
+      feesToday:dailyFees,
+      realizedProfit:snapshot.realizedProfit,
+      realizedLoss:snapshot.realizedLoss,
+      realizedPnl:snapshot.realizedPnl,
+      totalEquity:snapshot.totalEquity,
+      totalPnl:snapshot.totalPnl,
+      persistenceEnabled:snapshot.persistenceEnabled,
+      note:"Shared platform paper simulation only. These figures are not personal customer funds, withdrawals, or guaranteed earnings."
+    });
+  } catch(error) {
+    res.status(503).json({error:"Could not load the paper summary right now."});
+  }
+});
+
 async function vaultRequest(method,userId,exchangeId,encrypted) {
   const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
