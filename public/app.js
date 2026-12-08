@@ -32,11 +32,12 @@
     if(busy)return; busy=true;
     const btn=$("scan"); if(btn){btn.disabled=true;btn.textContent="Scanning configured pairs…";}
     renderRows([]);
-    const timeout=setTimeout(()=>{},120000);
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),120000);
     try {
       const budget=$("budget")?.value||"100", fee=$("fee")?.value||"0.10";
       const target=minimumNet(budget);
-      const response=await fetch("/api/scan-all?"+new URLSearchParams({budget,fee}),{cache:"no-store",headers:{Accept:"application/json"}});
+      const response=await fetch("/api/scan-all?"+new URLSearchParams({budget,fee}),{cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
       const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
       $("online").textContent=(data.exchangesOnline||[]).length+"/4";
       const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
@@ -72,10 +73,11 @@
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
     
-    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store"});const d=await r.json();const el=$("paper-auto-status");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.dailyMarkToMarketPnl===null?" · Risk P&L pending":" · Daily MTM "+money(d.dailyMarkToMarketPnl))+" · Lagos day (WAT) · max spread "+(d.maxPaperSpreadPct??0.20)+"% · move guard "+(d.maxBtcMovePctBetweenScans??0.50)+"% · slippage reserve "+(d.slippageReservePerSidePct??0.10)+"%/side"+(d.lastError?" · "+d.lastError:"");}catch(e){}};
+    const paperAutoState=async()=>{try{const r=await fetch("/api/paper/auto/state",{cache:"no-store",headers:adminHeaders()});const d=await r.json();const el=$("paper-auto-status");if(!r.ok)throw new Error(d.error||"Enter the owner control key to view private paper status.");if(el)el.textContent=(d.enabled?"AUTO PAPER ON":"AUTO PAPER OFF")+" · "+(d.scans||0)+" scan cycles · Interval "+(d.intervalSeconds/60||5)+" min · Last scan "+(d.lastScanAt?new Date(d.lastScanAt).toLocaleString():"not yet")+". "+d.scope+(d.dailyMarkToMarketPnl===null?" · Risk P&L pending":" · Daily MTM "+money(d.dailyMarkToMarketPnl))+" · Lagos day (WAT) · max spread "+(d.maxPaperSpreadPct??0.20)+"% · move guard "+(d.maxBtcMovePctBetweenScans??0.50)+"% · slippage reserve "+(d.slippageReservePerSidePct??0.10)+"%/side"+(d.lastError?" · "+d.lastError:"");}catch(e){const el=$("paper-auto-status");if(el)el.textContent=e.message||"Enter the owner control key to view private paper status."}};
     const paperState=async()=>{
-      const r=await fetch("/api/paper/state",{cache:"no-store"});const d=await r.json();
       const box=$("paper-state"),history=$("paper-history"),daily=$("paper-daily-summary");
+      const r=await fetch("/api/paper/state",{cache:"no-store",headers:adminHeaders()});const d=await r.json();
+      if(!r.ok){box.textContent=d.error||"Enter the owner control key to view private paper status.";return;}
       const today=localDayKey(new Date());
       const todays=(d.trades||[]).filter(t=>t.at && localDayKey(new Date(t.at))===today);
       const wins=todays.reduce((s,t)=>s+Math.max(0,Number(t.netPnl)||0),0);
