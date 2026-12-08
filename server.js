@@ -458,8 +458,8 @@ async function refreshPaperMarkToMarket() {
     const { markets, errors } = await getPaperMarkets("BTCUSDT");
     const risk = updatePaperRisk(markets);
     paperMarkRefreshAt = Date.now();
-    if (risk.ok) await persistPaperAccount();
-    return { ...risk, errors };
+    const saved=await persistPaperAccount();
+    return { ...risk, persistence:saved, errors };
   })().finally(() => { paperMarkRefreshPromise = null; });
   return paperMarkRefreshPromise;
 }
@@ -504,6 +504,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     if(paperExecutionBusy)return res.status(409).json({error:"Another paper execution is in progress. Try again after it finishes."});
     paperExecutionBusy=true;
+    const beforeTrade=structuredClone(paperAccount);
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     paperAccount.feePercentPerSide=fee;
     const risk=updatePaperRisk(markets);
@@ -538,8 +539,9 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     paperAccount.trades.unshift(trade);paperAccount.feePercentPerSide=fee;
     const afterRisk=updatePaperRisk(markets);
     if(!afterRisk.ok)paperAuto.enabled=false;
-    await persistPaperAccount();
-    res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
+    const saved=await persistPaperAccount();
+    if(!saved.ok){paperAccount=beforeTrade;return res.status(503).json({error:"Simulated trade was rolled back because Supabase did not confirm saving it.",details:saved.error});}
+    res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),ledger:paperLedgerStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
   }catch(e){res.status(500).json({error:e.message||"Paper trade simulation failed."});}
   finally { paperExecutionBusy=false; }
 });
@@ -570,6 +572,7 @@ async function executeAutoPaperBTC(markets) {
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
   if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $1.25 paper net threshold after fees and slippage reserve.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE};
+  const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -580,8 +583,9 @@ async function executeAutoPaperBTC(markets) {
   paperAccount.trades.unshift(trade);paperAuto.lastTrade=trade;
   const afterRisk=updatePaperRisk(markets);
   if(!afterRisk.ok)paperAuto.enabled=false;
-  await persistPaperAccount();
-  return {trade,risk:paperRiskStatus()};
+  const saved=await persistPaperAccount();
+  if(!saved.ok){paperAccount=beforeTrade;paperAuto.lastTrade=null;paperAuto.enabled=false;return {skipped:"Automatic paper trade was rolled back because Supabase did not confirm saving it: "+saved.error};}
+  return {trade,risk:paperRiskStatus(),ledger:paperLedgerStatus()};
 }
 async function runAutomaticCycle() {
   if(!paperAuto.enabled||paperAuto.running||paperExecutionBusy)return;
@@ -611,7 +615,10 @@ async function runAutomaticCycle() {
     if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until next UTC day.";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
-  finally{paperAuto.running=false;paperExecutionBusy=false;if(paperAccount)await persistPaperAccount().catch(error=>console.warn(error.message));}
+  finally{
+    paperAuto.running=false;paperExecutionBusy=false;
+    if(paperAccount){const saved=await persistPaperAccount();if(!saved.ok){paperAuto.enabled=false;paperAuto.lastError="Automatic mode paused: Supabase save failed. "+saved.error;}}
+  }
 }
 let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
 autoTimer.unref?.();
