@@ -195,7 +195,7 @@ async function mexc(symbol) {
 const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
-const PAPER_MIN_NET_PROFIT_USDT = 1.25; // Paper-only estimated net threshold; never a guarantee.
+const PAPER_MIN_NET_PROFIT_USDT = 0.05; // Small but positive paper-only net threshold after fees and slippage reserve; never a guarantee.
 const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_MAX_START_CAPITAL_USDT = 1000000000; // Numeric safety bound; no practical customer-facing cap.
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2; // Virtual account mark-to-market daily stop.
@@ -620,11 +620,10 @@ async function runAutomaticCycle() {
     if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_BTC_MOVE_PCT+"% since the previous scan.";return;}
     const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
-    const btc=results.find(r=>r.symbol==="BTCUSDT");
-    if(btc?.best?.net>=MIN_NET_PROFIT_USDT){
-      const outcome=await executeAutoPaperBTC(markets);
-      paperAuto.lastError=outcome.skipped||null;
-    }else paperAuto.lastError=null;
+    // Do not apply the public scanner's fixed $1 threshold to a $5 paper order.
+    // The execution routine independently checks depth, fees, slippage and risk.
+    const outcome=await executeAutoPaperBTC(markets);
+    paperAuto.lastError=outcome.skipped||null;
     if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until next UTC day.";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
@@ -637,7 +636,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
