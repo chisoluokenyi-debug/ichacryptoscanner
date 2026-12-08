@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const SUPABASE_URL = "https://osbzhhryfqxegnnyntfl.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_qL7p8hc6fEEfNbCLO2AQ_ygo9juW-";
+  const SUPABASE_KEY = "sb_publishable_qL0J7p8hc6fEEfNbCLO2AQ_ygo9juW-";
   const $ = id => document.getElementById(id);
   const tokenKey = "icha_customer_access_token";
   const refreshKey = "icha_customer_refresh_token";
