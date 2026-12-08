@@ -85,8 +85,8 @@
       const net=wins+losses;
       const fees=todays.reduce((s,t)=>s+(Number(t.buyFee)||0)+(Number(t.sellFee)||0),0);
       const totals=$("paper-total-summary");
-      if(totals){
-        const vals=[money(d.realizedProfit||0),money(d.realizedLoss||0),money(d.realizedPnl||0),d.totalEquity===null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl===null?"Waiting for fresh quotes":money(d.totalPnl)];
+      if(totals && d.initialized){
+        const vals=[money(d.realizedProfit||0),money(d.realizedLoss||0),money(d.realizedPnl||0),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl)];
         const labels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
         totals.innerHTML=vals.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
         [...totals.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=vals[i];if(i===2||i===4){const value=i===2?Number(d.realizedPnl||0):Number(d.totalPnl||0);el.querySelector("strong").className=value>0?"positive":value<0?"negative":"";}});
