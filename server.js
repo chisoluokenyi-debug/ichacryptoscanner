@@ -340,7 +340,7 @@ async function persistPaperAccount() {
     const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
       method:"POST",
       headers:supabaseHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),
-      body:JSON.stringify({id:"primary",state:{account:paperAccount},updated_at:new Date().toISOString()})
+      body:JSON.stringify({id:"primary",state:{account:paperAccount,auto:{enabled:!!paperAuto?.enabled}},updated_at:new Date().toISOString()})
     });
     if (!response.ok) {
       const detail = (await response.text()).slice(0,500);
@@ -380,8 +380,12 @@ async function restorePaperAccount() {
     if (account && account.cash && account.coin && Array.isArray(account.trades)) {
       paperAccount = account;
       paperLedgerLastSavedAt = rows[0].updated_at || null;
-      console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase.");
-      return {ok:true,configured:true,restored:true,trades:account.trades.length};
+      const savedAuto = rows[0].state?.auto;
+      paperAuto.enabled = savedAuto?.enabled === true;
+      paperAuto.lastBtcMidByExchange = {};
+      console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase."+(paperAuto.enabled?" Automatic paper scanning will resume after fresh market checks.":""));
+      if (paperAuto.enabled) setTimeout(() => runAutomaticCycle(), 0);
+      return {ok:true,configured:true,restored:true,trades:account.trades.length,autoResumed:paperAuto.enabled};
     }
     console.log("Supabase paper ledger connected; no saved paper account exists yet.");
     return {ok:true,configured:true,restored:false};
@@ -442,10 +446,15 @@ function paperRiskStatus() {
 }
 function paperSnapshot() {
   if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
+  const trades = Array.isArray(paperAccount.trades) ? paperAccount.trades : [];
+  const realizedProfit = trades.reduce((sum,t)=>sum+Math.max(0,Number(t.netPnl)||0),0);
+  const realizedLoss = trades.reduce((sum,t)=>sum+Math.max(0,-(Number(t.netPnl)||0)),0);
+  const totalEquity = Number.isFinite(Number(paperAccount.dailyRisk?.lastEquity)) ? Number(paperAccount.dailyRisk.lastEquity) : null;
   return {...paperRiskStatus(),initialized:true,mode:"PAPER ONLY",symbol:paperAccount.symbol,
     exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.coin,
-    initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,
-    trades:paperAccount.trades,startedAt:paperAccount.startedAt,
+    initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,realizedProfit,realizedLoss,
+    totalEquity,totalPnl:totalEquity===null?null:totalEquity-Number(paperAccount.initialCapital||0),
+    trades,startedAt:paperAccount.startedAt,
     persistenceEnabled:paperLedgerReady,
     persistence:paperLedgerStatus(),
     note:paperLedgerReady ? "Virtual balances only. Latest paper account state is saved to Supabase." : "Virtual balances only. Durable ledger is not confirmed; do not rely on this account surviving a service restart."};
@@ -644,10 +653,16 @@ app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const saved=await persistPaperAccount();
   if(!saved.ok) return res.status(503).json({error:"Automatic paper mode was not started because Supabase did not confirm saving the paper account.",details:saved.error,ledger:paperLedgerStatus()});
   paperAuto.enabled=true;paperAuto.lastError=null;
+  const autoSaved=await persistPaperAccount();
+  if(!autoSaved.ok){paperAuto.enabled=false;return res.status(503).json({error:"Automatic mode was not enabled because its restart state could not be saved.",details:autoSaved.error});}
   runAutomaticCycle();
   res.set("Cache-Control","no-store").json({ok:true,...paperAuto,...paperRiskStatus(),ledger:paperLedgerStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000});
 });
-app.post("/api/paper/auto/stop",requirePaperAdmin,(_req,res)=>{paperAuto.enabled=false;res.set("Cache-Control","no-store").json({ok:true,...paperAuto});});
+app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
+  paperAuto.enabled=false;
+  const saved=paperAccount?await persistPaperAccount():{ok:true};
+  res.set("Cache-Control","no-store").json({ok:saved.ok,...paperAuto,ledger:paperLedgerStatus(),error:saved.ok?null:saved.error});
+});
 
 
 /* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
