@@ -646,7 +646,7 @@ app.post("/api/paper/auto/stop",requirePaperAdmin,(_req,res)=>{paperAuto.enabled
 
 /* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
 const crypto = require("crypto");
-const EXCHANGES = new Set(["binance","bybit","okx","mexc"]);
+const CUSTOMER_EXCHANGES = new Set(["binance","bybit","okx","mexc"]);
 function vaultConfig() {
   const key = process.env.EXCHANGE_ENCRYPTION_KEY || "";
   if (!/^[a-f0-9]{64}$/i.test(key)) return null;
@@ -699,7 +699,7 @@ app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
 app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
   try {
     const exchange=req.params.exchange.toLowerCase();
-    if(!EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
+    if(!CUSTOMER_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
     if(!vaultConfig()) return res.status(503).json({error:"Secure encryption vault is not configured yet."});
     const {apiKey,secret,passphrase}=req.body||{};
     if(typeof apiKey!=="string"||typeof secret!=="string"||apiKey.length<8||secret.length<8||apiKey.length>512||secret.length>512||((exchange==="okx")&&(!passphrase||typeof passphrase!=="string"||passphrase.length>256))) return res.status(400).json({error:exchange==="okx"?"Enter API key, secret and OKX passphrase.":"Enter a valid API key and secret."});
@@ -712,7 +712,7 @@ app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
 app.delete("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
   try {
     const exchange=req.params.exchange.toLowerCase();
-    if(!EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
+    if(!CUSTOMER_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
     const r=await vaultRequest("DELETE",req.customer.id,exchange);
     if(!r.ok) throw new Error("Could not remove exchange connection.");
     res.set("Cache-Control","no-store").json({ok:true,exchange});
