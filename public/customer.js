@@ -16,9 +16,10 @@
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const message = data.msg || data.message || data.error_description || data.error;
-      const detail = data.code ? " (" + data.code + ")" : "";
-      throw new Error((message || "Account request failed. Please try again.") + detail);
+      const message = data.msg || data.message || data.error_description || data.error || data.error_description;
+      const code = data.code || data.error_code;
+      const detail = [code, "HTTP " + response.status].filter(Boolean).join(" · ");
+      throw new Error((message || "Account request failed. Please try again.") + (detail ? " [" + detail + "]" : ""));
     }
     return data;
   }
@@ -124,11 +125,12 @@
         status("Choose a password with at least 8 characters.");
         return;
       }
+      const fullName = $("cust-full-name").value.trim();
+      if (fullName.length < 2) { status("Enter your full name."); return; }
+      status("Sending registration request…");
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
       try {
-        const fullName = $("cust-full-name").value.trim();
-        if (fullName.length < 2) throw new Error("Enter your full name.");
         const data = await authRequest("signup", { [id.kind]: id.value, password, data: { full_name: fullName, name: fullName } });
         if (saveSession(data, id.value)) {
           status("Account created successfully. You are now signed in.");
@@ -143,10 +145,10 @@
           }
         }
       } catch (error) {
-        status(error.message);
+        status("Registration failed: " + (error?.message || "Unknown error. Please try again."));
       } finally {
         signupButton.disabled = false;
-        signupButton.textContent = "Create my account";
+        signupButton.textContent = "Create account";
       }
     });
 
