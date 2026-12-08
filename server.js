@@ -666,6 +666,58 @@ function encryptSecret(value) {
   const data = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
   return {v:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),data:data.toString("base64")};
 }
+
+// Create email/phone accounts as confirmed users so registration does not send OTP.
+const registrationAttempts = new Map();
+app.set("trust proxy", 1);
+app.post("/api/customer/register", async (req, res) => {
+  const now = Date.now();
+  const ip = req.ip || "unknown";
+  const previous = registrationAttempts.get(ip) || [];
+  const recent = previous.filter(time => now - time < 15 * 60 * 1000);
+  if (recent.length >= 5) return res.status(429).json({ error: "Too many registration attempts. Please wait 15 minutes and try again." });
+  recent.push(now);
+  registrationAttempts.set(ip, recent);
+  if (registrationAttempts.size > 10000) {
+    for (const [key, times] of registrationAttempts) {
+      if (!times.some(time => now - time < 15 * 60 * 1000)) registrationAttempts.delete(key);
+    }
+  }
+  const body = req.body || {};
+  const identifier = typeof body.identifier === "string" ? body.identifier.trim() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  const fullName = typeof body.fullName === "string" ? body.fullName.trim() : "";
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier);
+  const isPhone = /^\+[1-9]\d{7,14}$/.test(identifier);
+  if ((!isEmail && !isPhone) || password.length < 8 || password.length > 128 || fullName.length < 2 || fullName.length > 120) {
+    return res.status(400).json({ error: "Enter a valid email or international phone number, full name, and a password of 8–128 characters." });
+  }
+  const base = String(process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!base || !serviceKey) return res.status(503).json({ error: "Account service is not configured. Please try again later." });
+  try {
+    const user = isEmail ? { email: identifier.toLowerCase(), email_confirm: true } : { phone: identifier, phone_confirm: true };
+    const response = await fetch(base + "/auth/v1/admin/users", {
+      method: "POST",
+      headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...user, password, user_metadata: { full_name: fullName, name: fullName } })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = result.msg || result.message || result.error_description || result.error;
+      if (response.status === 422 || /already|exists|registered|duplicate/i.test(String(detail || ""))) {
+        return res.status(409).json({ error: "An account already exists with this email or phone number. Please sign in instead." });
+      }
+      console.error("Customer registration failed:", response.status, detail || "Supabase Auth error");
+      return res.status(response.status >= 500 ? 503 : 400).json({ error: "Could not create your account. Check the details and try again." });
+    }
+    res.set("Cache-Control", "no-store").status(201).json({ ok: true, message: "Account created. Signing you in…" });
+  } catch (error) {
+    console.error("Customer registration error:", error.message || error);
+    res.status(503).json({ error: "Account service is temporarily unavailable. Please try again." });
+  }
+});
+
 async function customerAuth(req,res,next) {
   try {
     const token=(req.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
