@@ -730,7 +730,7 @@ app.post("/api/customer/login", async (req,res) => {
   const password=typeof req.body?.password==="string"?req.body.password:"";
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!password||password.length>128)
     return res.status(400).json({error:"Enter your registered email and password."});
-  const base=(process.env.SUPABASE_URL||"").replace(/\\/+$/,"");
+  const base=(process.env.SUPABASE_URL||"").replace(/\/+$/,"");
   const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
   if(!base||!publishable) return res.status(503).json({error:"Login service is not configured. Please try again later."});
   try {
