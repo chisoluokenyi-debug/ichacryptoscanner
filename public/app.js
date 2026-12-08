@@ -1,7 +1,15 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const adminHeaders = () => ({ "Content-Type":"application/json", "X-Admin-Key": $("paper-admin-key")?.value.trim() || "" });
+  let ownerControlKey = "";
+  const adminHeaders = () => ({ "Content-Type":"application/json", "X-Admin-Key": $("paper-admin-key")?.value.trim() || ownerControlKey });
+  const requestOwnerKey = () => {
+    if (ownerControlKey) return true;
+    const entered = window.prompt("Enter the owner control key to control automatic paper mode.");
+    if (!entered) return false;
+    ownerControlKey = entered.trim();
+    return !!ownerControlKey;
+  };
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
   const localDayKey = date => {
@@ -134,7 +142,7 @@
       }
       if(!d.initialized){const p=d.persistence||{};box.textContent=d.message+" · Supabase ledger: "+(p.connected?"connected":p.configured?"configured but not verified":"not configured")+(p.error?" · "+p.error:"");history.textContent="";return;}
       const ledger=d.persistence||{};
-      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE "+money(d.dailyMarkToMarketPnl):money(d.dailyMarkToMarketPnl)))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note+" · Supabase: "+(ledger.connected?"saved":"NOT CONFIRMED")+(ledger.lastSavedAt?" · Last save "+new Date(ledger.lastSavedAt).toLocaleString():"")+(ledger.error?" · "+ledger.error:"");
+      box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE "+money(d.dailyMarkToMarketPnl):money(d.dailyMarkToMarketPnl)))+" · $1 daily stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note+" · Supabase: "+(ledger.connected?"saved":"NOT CONFIRMED")+(ledger.lastSavedAt?" · Last save "+new Date(ledger.lastSavedAt).toLocaleString():"")+(ledger.error?" · "+ledger.error:"");
       const pnlStatus=$("paper-pnl-status");if(pnlStatus)pnlStatus.textContent="Updated "+new Date().toLocaleTimeString()+" · Refreshes every 15 seconds · Paper simulation only.";
       history.innerHTML=(d.trades||[]).slice(0,8).map(()=>'<div class="paper-trade"><span></span><b></b><strong></strong></div>').join("");
       [...history.children].forEach((el,i)=>{const t=d.trades[i];el.children[0].textContent=new Date(t.at).toLocaleString();el.children[1].textContent=Number(t.quantity).toFixed(8)+" BTC · "+t.buy+" → "+t.sell+(t.automatic?" · AUTO":"");el.children[2].textContent=money(t.netPnl);el.children[2].className=t.netPnl>=0?"positive":"negative";});
@@ -142,8 +150,8 @@
     $("paper-reset")?.addEventListener("click",async()=>{const b=$("paper-reset");b.disabled=true;b.textContent="Initializing…";try{const r=await fetch("/api/paper/reset",{method:"POST",headers:adminHeaders(),body:JSON.stringify({initialCapital:$("paper-capital")?.value||"50",feePercentPerSide:$("fee")?.value||"0.10"})});const d=await r.json();if(!r.ok)throw new Error(d.error);await paperState();}catch(e){$("paper-state").textContent=e.message;await paperState().catch(()=>{});}finally{b.disabled=false;b.textContent="Start / reset paper test";}});
     $("paper-trade")?.addEventListener("click",async()=>{const b=$("paper-trade");b.disabled=true;b.textContent="Simulating…";try{const r=await fetch("/api/paper/trade",{method:"POST",headers:adminHeaders(),body:JSON.stringify({budget:$("paper-size")?.value||5,feePercentPerSide:$("fee")?.value||"0.10"})});const d=await r.json();if(!r.ok)throw new Error(d.error);$("paper-state").textContent="Simulated trade P&L: "+money(d.trade.netPnl)+" · Route "+d.trade.buy+" → "+d.trade.sell+" · Buy avg "+price(d.trade.buyAverage)+" · Sell avg "+price(d.trade.sellAverage)+". "+d.warning;await paperState();}catch(e){$("paper-state").textContent=e.message;}finally{b.disabled=false;b.textContent="Simulate trade";}});
 
-    $("paper-auto-start")?.addEventListener("click",async()=>{const b=$("paper-auto-start");b.disabled=true;b.textContent="Starting…";try{const r=await fetch("/api/paper/auto/start",{method:"POST",headers:adminHeaders(),body:JSON.stringify({initialCapital:$("paper-capital")?.value||"50"})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not start automatic mode.");await paperState();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}finally{b.disabled=false;b.textContent="Start 24-hour auto paper mode";}});
-    $("paper-auto-stop")?.addEventListener("click",async()=>{try{const r=await fetch("/api/paper/auto/stop",{method:"POST",headers:adminHeaders()});await r.json();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}});
+    $("paper-auto-start")?.addEventListener("click",async()=>{if(!requestOwnerKey())return;const b=$("paper-auto-start");b.disabled=true;b.textContent="Starting…";try{const r=await fetch("/api/paper/auto/start",{method:"POST",headers:adminHeaders(),body:JSON.stringify({initialCapital:$("paper-capital")?.value||"50"})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not start automatic mode.");await paperState();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}finally{b.disabled=false;b.textContent="Start 24-hour auto paper mode";}});
+    $("paper-auto-stop")?.addEventListener("click",async()=>{if(!requestOwnerKey())return;if(!window.confirm("Stop automatic paper scanning and trading? It will stay stopped until you start it again."))return;const b=$("paper-auto-stop");if(b){b.disabled=true;b.textContent="Stopping…";}try{const r=await fetch("/api/paper/auto/stop",{method:"POST",headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||d.ledger?.error||"Could not stop automatic mode.");await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;ownerControlKey="";}finally{if(b){b.disabled=false;b.textContent="STOP AUTOMATIC MODE";}}});
     $("paper-admin-key")?.addEventListener("change",()=>{paperState().catch(()=>{});paperAutoState();});
     paperState().catch(()=>{});paperAutoState();customerPnlState();setInterval(()=>{paperState().catch(()=>{});paperAutoState();customerPnlState();},15000);
 
