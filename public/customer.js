@@ -120,7 +120,7 @@
         status(error.message);
       } finally {
         signupButton.disabled = false;
-        signupButton.textContent = "Register with email or phone";
+        signupButton.textContent = "Create my account";
       }
     });
 
@@ -133,7 +133,7 @@
         status(error.message);
       } finally {
         loginButton.disabled = false;
-        loginButton.textContent = "Login with email or phone";
+        loginButton.textContent = "Already registered? Login";
       }
     });
 
