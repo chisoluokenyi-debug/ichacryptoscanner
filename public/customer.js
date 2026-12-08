@@ -104,9 +104,11 @@
       $("cust-full-name").required = signupMode;
       $("cust-form-description").textContent = signupMode
         ? "Register with your email or phone number and create a password."
-        : "Sign in to access your saved exchange connections.";
+        : "Enter the email address and password you registered with. Phone-number login is also supported.";
       $("cust-password").setAttribute("autocomplete", signupMode ? "new-password" : "current-password");
-      $("cust-password").placeholder = signupMode ? "Create a password (minimum 8 characters)" : "Enter your password";
+      $("cust-password").placeholder = signupMode ? "Create a password (minimum 8 characters)" : "Enter your account password";
+      $("cust-email").placeholder = signupMode ? "Email or phone (+234…)" : "Registered email address or phone (+234…)";
+      $("cust-email").setAttribute("autocomplete", signupMode ? "username" : "username");
       signupButton.hidden = !signupMode;
       loginButton.hidden = signupMode;
       resetButton.hidden = signupMode;
@@ -161,7 +163,7 @@
         status(error.message);
       } finally {
         loginButton.disabled = false;
-        loginButton.textContent = "Already registered? Login";
+        loginButton.textContent = "Sign in with email and password";
       }
     });
 
