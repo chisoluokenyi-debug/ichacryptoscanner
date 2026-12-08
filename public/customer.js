@@ -145,7 +145,6 @@
     const verifyButton = $("cust-verify");
     const googleButton = $("cust-google");
     const modeToggle = $("cust-mode-toggle");
-    const updatePasswordButton = $("cust-update-password");
     const recoveryHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     let recoveryMode = recoveryHash.get("type") === "recovery";
     let accountMode = "signup";
