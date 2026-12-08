@@ -62,5 +62,6 @@
     const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
     if(target)setTimeout(()=>target.scrollIntoView({behavior:"smooth",block:"start"}),0);
   }));
+  window.addEventListener("icha:session-ready",event=>{const email=event.detail?.email;if(email)showSignedIn(email);else verifySavedSession();});
   verifySavedSession();
 })();
