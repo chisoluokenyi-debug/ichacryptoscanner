@@ -894,9 +894,9 @@ async function customerAuth(req,res,next) {
     const token=(req.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
     if(!token) return res.status(401).json({error:"Sign in to continue."});
     const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
-    const service=process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if(!base||!service) return res.status(503).json({error:"Customer account service is not configured."});
-    const response=await fetch(base+"/auth/v1/user",{headers:{apikey:service,Authorization:"Bearer "+token}});
+    const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
+    if(!base||!publishable) return res.status(503).json({error:"Customer account service is not configured."});
+    const response=await fetch(base+"/auth/v1/user",{headers:{apikey:publishable,Authorization:"Bearer "+token}});
     if(!response.ok) return res.status(401).json({error:"Your session is invalid or expired. Please sign in again."});
     const user=await response.json();
     if(!user.id) return res.status(401).json({error:"Unable to verify customer account."});
