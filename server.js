@@ -643,5 +643,81 @@ app.post("/api/paper/auto/start",requirePaperAdmin,async(_req,res)=>{
 });
 app.post("/api/paper/auto/stop",requirePaperAdmin,(_req,res)=>{paperAuto.enabled=false;res.set("Cache-Control","no-store").json({ok:true,...paperAuto});});
 
+
+/* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
+const crypto = require("crypto");
+const EXCHANGES = new Set(["binance","bybit","okx","mexc"]);
+function vaultConfig() {
+  const key = process.env.EXCHANGE_ENCRYPTION_KEY || "";
+  if (!/^[a-f0-9]{64}$/i.test(key)) return null;
+  return Buffer.from(key, "hex");
+}
+function encryptSecret(value) {
+  const key = vaultConfig();
+  if (!key) throw new Error("Exchange vault encryption is not configured.");
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
+  return {v:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),data:data.toString("base64")};
+}
+async function customerAuth(req,res,next) {
+  try {
+    const token=(req.get("authorization")||"").replace(/^Bearer\\s+/i,"").trim();
+    if(!token) return res.status(401).json({error:"Sign in to continue."});
+    const base=(process.env.SUPABASE_URL||"").replace(/\\/$/,"");
+    const service=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if(!base||!service) return res.status(503).json({error:"Customer account service is not configured."});
+    const response=await fetch(base+"/auth/v1/user",{headers:{apikey:service,Authorization:"Bearer "+token}});
+    if(!response.ok) return res.status(401).json({error:"Your session is invalid or expired. Please sign in again."});
+    const user=await response.json();
+    if(!user.id) return res.status(401).json({error:"Unable to verify customer account."});
+    req.customer={id:user.id,email:user.email};
+    next();
+  } catch(e) { res.status(503).json({error:"Customer authentication temporarily unavailable."}); }
+}
+async function vaultRequest(method, userId, exchangeId, encrypted) {
+  const base=(process.env.SUPABASE_URL||"").replace(/\\/$/,"");
+  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url=base+"/rest/v1/exchange_connections";
+  const headers={apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"return=minimal"};
+  if(method==="DELETE") {
+    const q=new URLSearchParams({user_id:"eq."+userId,exchange_id:"eq."+exchangeId});
+    return fetch(url+"?"+q,{method,headers});
+  }
+  const body={user_id:userId,exchange_id:exchangeId,encrypted_credentials:encrypted,connection_status:"saved",updated_at:new Date().toISOString()};
+  return fetch(url+"?on_conflict=user_id,exchange_id",{method:"POST",headers:{...headers,Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
+}
+app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
+  try {
+    const base=process.env.SUPABASE_URL.replace(/\\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const q=new URLSearchParams({select:"exchange_id,connection_status,last_verified_at,updated_at",user_id:"eq."+req.customer.id});
+    const r=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key}});
+    if(!r.ok) throw new Error("Could not load saved exchange connections.");
+    res.set("Cache-Control","no-store").json({connections:await r.json()});
+  } catch(e){res.status(503).json({error:e.message});}
+});
+app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
+  try {
+    const exchange=req.params.exchange.toLowerCase();
+    if(!EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
+    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption vault is not configured yet."});
+    const {apiKey,secret,passphrase}=req.body||{};
+    if(typeof apiKey!=="string"||typeof secret!=="string"||apiKey.length<8||secret.length<8||apiKey.length>512||secret.length>512||((exchange==="okx")&&(!passphrase||typeof passphrase!=="string"||passphrase.length>256))) return res.status(400).json({error:exchange==="okx"?"Enter API key, secret and OKX passphrase.":"Enter a valid API key and secret."});
+    const encrypted=encryptSecret({apiKey,secret,passphrase:passphrase||null});
+    const r=await vaultRequest("POST",req.customer.id,exchange,encrypted);
+    if(!r.ok) throw new Error("Supabase did not save the encrypted connection.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"saved",message:"Encrypted API credentials saved. Account verification is not yet enabled."});
+  } catch(e){res.status(503).json({error:e.message||"Could not save exchange connection."});}
+});
+app.delete("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
+  try {
+    const exchange=req.params.exchange.toLowerCase();
+    if(!EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
+    const r=await vaultRequest("DELETE",req.customer.id,exchange);
+    if(!r.ok) throw new Error("Could not remove exchange connection.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange});
+  } catch(e){res.status(503).json({error:e.message});}
+});
+
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
 restorePaperAccount().finally(()=>app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT)));
