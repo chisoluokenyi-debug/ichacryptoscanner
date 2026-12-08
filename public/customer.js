@@ -87,12 +87,44 @@
     }
   }
 
+  async function finishFacebookSignIn() {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const accessToken = hash.get("access_token");
+    const errorDescription = hash.get("error_description") || hash.get("error");
+    if (errorDescription) {
+      status("Facebook sign-in failed: " + decodeURIComponent(errorDescription.replace(/\+/g, " ")));
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      return;
+    }
+    if (!accessToken) return;
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+    try {
+      const response = await fetch(SUPABASE_URL + "/auth/v1/user", {
+        headers: { apikey: SUPABASE_KEY, Authorization: "Bearer " + accessToken },
+        cache: "no-store"
+      });
+      const user = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(user.message || user.msg || "Could not verify the Facebook account.");
+      saveSession({ access_token: accessToken }, user.email || user.user_metadata?.email || "Facebook account");
+      status("Facebook account connected. You are signed in.");
+    } catch (error) {
+      status("Facebook sign-in failed: " + error.message);
+    }
+  }
+
+  function startFacebookSignIn() {
+    const redirectTo = window.location.origin + window.location.pathname;
+    const url = SUPABASE_URL + "/auth/v1/authorize?provider=facebook&redirect_to=" + encodeURIComponent(redirectTo);
+    window.location.assign(url);
+  }
+
   function initCustomerAccounts() {
     const signupButton = $("cust-signup");
     const signupForm = $("cust-register-form");
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
     const verifyButton = $("cust-verify");
+    const facebookButton = $("cust-facebook");
     const modeToggle = $("cust-mode-toggle");
     let accountMode = "signup";
     function setAccountMode(mode) {
@@ -117,6 +149,8 @@
     }
     modeToggle?.addEventListener("click", () => setAccountMode(accountMode === "signup" ? "login" : "signup"));
     setAccountMode("signup");
+    facebookButton?.addEventListener("click", startFacebookSignIn);
+    finishFacebookSignIn();
 
     signupForm?.addEventListener("submit", async event => {
       event.preventDefault();
