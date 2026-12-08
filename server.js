@@ -696,6 +696,8 @@ app.post("/api/customer/register", async (req, res) => {
   const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
   if (!base || !serviceKey) return res.status(503).json({ error: "Account service is not configured. Please try again later." });
   try {
+    const publishableKey = String(process.env.SUPABASE_PUBLISHABLE_KEY || "").trim();
+    if (!publishableKey) return res.status(503).json({ error: "Account sign-in is not configured yet. Please contact support." });
     const user = isEmail ? { email: identifier.toLowerCase(), email_confirm: true } : { phone: identifier, phone_confirm: true };
     const response = await fetch(base + "/auth/v1/admin/users", {
       method: "POST",
@@ -704,14 +706,26 @@ app.post("/api/customer/register", async (req, res) => {
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const detail = result.msg || result.message || result.error_description || result.error;
-      if (response.status === 422 || /already|exists|registered|duplicate/i.test(String(detail || ""))) {
-        return res.status(409).json({ error: "An account already exists with this email or phone number. Please sign in instead." });
+      const detail = result.msg || result.message || result.error_description || result.error || result.code;
+      if (/already|exists|registered|duplicate|user_already_exists/i.test(String(detail || ""))) {
+        return res.status(409).json({ error: "An account already exists with this email or phone number. Choose Sign in and use your password." });
       }
       console.error("Customer registration failed:", response.status, detail || "Supabase Auth error");
-      return res.status(response.status >= 500 ? 503 : 400).json({ error: "Could not create your account. Check the details and try again." });
+      return res.status(response.status >= 500 ? 503 : 400).json({ error: "Could not create your account: " + String(detail || "check the email/phone and password settings").slice(0, 180) });
     }
-    res.set("Cache-Control", "no-store").status(201).json({ ok: true, message: "Account created. Signing you in…" });
+    const loginResponse = await fetch(base + "/auth/v1/token?grant_type=password", {
+      method: "POST",
+      headers: { apikey: publishableKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(isEmail ? { email: identifier.toLowerCase() } : { phone: identifier }), password })
+    });
+    const session = await loginResponse.json().catch(() => ({}));
+    res.set("Cache-Control", "no-store");
+    if (!loginResponse.ok || !session.access_token) {
+      const loginDetail = session.msg || session.message || session.error_description || session.error || "sign-in needs to be completed";
+      console.warn("Customer account created; automatic sign-in did not complete:", loginResponse.status, loginDetail);
+      return res.status(201).json({ ok: true, accountCreated: true, session: null, message: "Account created. Please sign in." });
+    }
+    return res.status(201).json({ ok: true, accountCreated: true, session, message: "Account created and signed in." });
   } catch (error) {
     console.error("Customer registration error:", error.message || error);
     res.status(503).json({ error: "Account service is temporarily unavailable. Please try again." });
