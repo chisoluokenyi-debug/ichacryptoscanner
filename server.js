@@ -756,7 +756,15 @@ app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
   paperAuto.enabled=false;
   paperAuto.autoStartBlocked=true;
   const saved=paperAccount?await persistPaperAccount():{ok:true};
-  res.set("Cache-Control","no-store").json({ok:saved.ok,...paperAuto,ledger:paperLedgerStatus(),error:saved.ok?null:saved.error});
+  let customersStopped=true,customerStopError=null;
+  if(SUPABASE_URL&&SUPABASE_SERVICE_ROLE_KEY){
+    try{
+      const q=new URLSearchParams({scanner_enabled:"eq.true"});
+      const r=await fetch(SUPABASE_URL+"/rest/v1/customer_paper_accounts?"+q,{method:"PATCH",headers:customerPaperHeaders({"Content-Type":"application/json",Prefer:"return=minimal"}),body:JSON.stringify({scanner_enabled:false,scanner_stopped:true,scanner_state:{globalEmergencyStop:true,lastError:"Owner global emergency stop activated.",stoppedAt:new Date().toISOString()},updated_at:new Date().toISOString()})});
+      if(!r.ok)throw new Error("Customer scanner stop returned HTTP "+r.status+": "+(await r.text()).slice(0,250));
+    }catch(e){customersStopped=false;customerStopError=e.message||"Could not stop all customer scanners.";}
+  }else{customersStopped=false;customerStopError="Supabase customer account storage is not configured.";}
+  res.set("Cache-Control","no-store").json({ok:saved.ok&&customersStopped,...paperAuto,customersStopped,ledger:paperLedgerStatus(),error:[saved.ok?null:saved.error,customerStopError].filter(Boolean).join(" | ")||null});
 });
 
 
