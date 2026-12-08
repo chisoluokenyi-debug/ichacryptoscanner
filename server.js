@@ -196,6 +196,8 @@ const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 1.25; // Paper-only estimated net threshold; never a guarantee.
+const PAPER_MIN_START_CAPITAL_USDT = 50;
+const PAPER_MAX_START_CAPITAL_USDT = 1000000000; // Numeric safety bound; no practical customer-facing cap.
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2; // Virtual account mark-to-market daily stop.
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.20;
@@ -439,7 +441,7 @@ function paperRiskStatus() {
     riskStopMethod:"mark-to-market virtual equity using fresh BTCUSDT bids after estimated sell fees"};
 }
 function paperSnapshot() {
-  if (!paperAccount) return {initialized:false,message:"Start a new $50 paper test to initialize virtual balances.",...paperRiskStatus()};
+  if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
   return {...paperRiskStatus(),initialized:true,mode:"PAPER ONLY",symbol:paperAccount.symbol,
     exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.coin,
     initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,
@@ -479,12 +481,14 @@ app.post("/api/paper/reset", requirePaperAdmin, async (req,res) => {
     if(paperExecutionBusy)return res.status(409).json({error:"Stop automatic mode and wait for any paper execution to finish before resetting."});
     paperExecutionBusy=true;
     const fee=Number(req.body?.feePercentPerSide ?? 0.1);
+    const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
+    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     if(markets.length<2)return res.status(503).json({error:"At least two fresh exchange order books are required to start.",details:errors});
-    const perSide=50/(markets.length*2),cash={},coin={};
+    const perSide=capital/(markets.length*2),cash={},coin={};
     for(const m of markets){cash[m.exchange]=perSide;coin[m.exchange]=perSide/((m.bid+m.ask)/2);}
-    paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:50,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:fee,activeExchanges:markets.map(m=>m.exchange),dailyRisk:null};
+    paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:fee,activeExchanges:markets.map(m=>m.exchange),dailyRisk:null};
     const risk=updatePaperRisk(markets);
     if(!risk.ok)return res.status(503).json({error:risk.reason || "Could not initialize a fresh risk baseline.",details:errors});
     paperAuto.enabled=false;
@@ -625,13 +629,15 @@ autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
 app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
-app.post("/api/paper/auto/start",requirePaperAdmin,async(_req,res)=>{
+app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
+  const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
+  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
   const {markets,errors}=await getPaperMarkets("BTCUSDT");
   if(markets.length<2)return res.status(503).json({error:"Cannot start: fewer than two fresh exchange books are available.",details:errors});
   if(!paperAccount){
-    const perSide=50/(markets.length*2),cash={},coin={};
+    const perSide=capital/(markets.length*2),cash={},coin={};
     for(const m of markets){cash[m.exchange]=perSide;coin[m.exchange]=perSide/((m.bid+m.ask)/2);}
-    paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:50,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:0.1,activeExchanges:markets.map(m=>m.exchange),dailyRisk:null};
+    paperAccount={symbol:"BTCUSDT",cash,coin,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),feePercentPerSide:0.1,activeExchanges:markets.map(m=>m.exchange),dailyRisk:null};
   }
   const risk=updatePaperRisk(markets);
   if(!risk.ok)return res.status(409).json({error:risk.reason||"Cannot start until a fresh risk check succeeds.",details:errors,risk:paperRiskStatus()});
