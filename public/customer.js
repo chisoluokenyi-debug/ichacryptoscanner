@@ -219,6 +219,11 @@
 
     signupForm?.addEventListener("submit", async event => {
       event.preventDefault();
+      // Pressing Enter in the login form must sign in, never run registration.
+      if (accountMode === "login" && !recoveryMode) {
+        loginButton?.click();
+        return;
+      }
       if (recoveryMode) {
         const newPassword = $("cust-password").value;
         if (newPassword.length < 8) { status("Choose a password with at least 8 characters."); return; }
@@ -262,6 +267,7 @@
       status("Creating your account without OTP…");
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
+      let accountCreated = false;
       try {
         const response = await fetch("/api/customer/register", {
           method: "POST",
@@ -271,11 +277,14 @@
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Account creation failed. Please try again.");
+        accountCreated = true;
         const data = await authRequest("token?grant_type=password", { [id.kind]: id.value, password });
-        if (!saveSession(data, id.value)) throw new Error("Your account was created, but automatic sign-in failed. Please use the sign-in option.");
+        if (!saveSession(data, id.value)) throw new Error("Automatic sign-in did not return a session.");
         status("Account created successfully. No OTP required. You are now signed in.");
       } catch (error) {
-        status("Registration failed: " + (error?.message || "Please try again."));
+        status(accountCreated
+          ? "Your account was created, but sign-in did not complete: " + (error?.message || "Please switch to Sign in and try again.")
+          : "Registration failed: " + (error?.message || "Please try again."));
       } finally {
         signupButton.disabled = false;
         signupButton.textContent = "Create account";
