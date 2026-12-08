@@ -97,6 +97,9 @@
       accountMode = mode;
       const signupMode = mode === "signup";
       $("cust-form-title").textContent = signupMode ? "Create your account" : "Welcome back";
+      $("cust-full-name").hidden = !signupMode;
+      $("cust-name-label").hidden = !signupMode;
+      $("cust-full-name").required = signupMode;
       $("cust-form-description").textContent = signupMode
         ? "Register with your email or phone number and create a password."
         : "Sign in to access your saved exchange connections.";
@@ -122,7 +125,9 @@
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
       try {
-        const data = await authRequest("signup", { [id.kind]: id.value, password });
+        const fullName = $("cust-full-name").value.trim();
+        if (fullName.length < 2) throw new Error("Enter your full name.");
+        const data = await authRequest("signup", { [id.kind]: id.value, password, data: { full_name: fullName, name: fullName } });
         if (saveSession(data, id.value)) {
           status("Account created successfully. You are now signed in.");
         } else if (data.user?.identities?.length === 0) {
