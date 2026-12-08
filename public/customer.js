@@ -321,6 +321,11 @@
       $("exchange-vault").hidden = true;
       $("customer-dashboard").hidden = true;
       $("cust-auth-area").hidden = false;
+      document.querySelector(".hero")?.removeAttribute("hidden");
+      for (const id of ["summary", "scanner", "opportunities", "paper-trading", "exchange-vault", "risk-notice"]) {
+        const section = $(id);
+        if (section) section.hidden = true;
+      }
       status("Signed out. You can sign in again.");
     }
     $("cust-logout")?.addEventListener("click", signOut);
