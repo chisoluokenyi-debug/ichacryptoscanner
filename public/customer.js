@@ -91,6 +91,25 @@
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
     const verifyButton = $("cust-verify");
+    const modeToggle = $("cust-mode-toggle");
+    let accountMode = "signup";
+    function setAccountMode(mode) {
+      accountMode = mode;
+      const signupMode = mode === "signup";
+      $("cust-form-title").textContent = signupMode ? "Create your account" : "Welcome back";
+      $("cust-form-description").textContent = signupMode
+        ? "Register with your email or phone number and create a password."
+        : "Sign in to access your saved exchange connections.";
+      $("cust-password").setAttribute("autocomplete", signupMode ? "new-password" : "current-password");
+      $("cust-password").placeholder = signupMode ? "Create a password (minimum 8 characters)" : "Enter your password";
+      signupButton.hidden = !signupMode;
+      loginButton.hidden = signupMode;
+      resetButton.hidden = signupMode;
+      modeToggle.textContent = signupMode ? "Sign in" : "Create an account";
+      $("cust-mode-prompt").firstChild.textContent = signupMode ? "Already have an account? " : "New customer? ";
+    }
+    modeToggle?.addEventListener("click", () => setAccountMode(accountMode === "signup" ? "login" : "signup"));
+    setAccountMode("signup");
 
     signupButton?.addEventListener("click", async () => {
       let id;
