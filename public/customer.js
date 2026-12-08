@@ -86,7 +86,7 @@
     }
   }
 
-  document.addEventListener("DOMContentLoaded", () => {
+  function initCustomerAccounts() {
     const signupButton = $("cust-signup");
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
@@ -225,5 +225,11 @@
           status("Session expired. Please sign in again.");
         });
     }
-  });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initCustomerAccounts, { once: true });
+  } else {
+    initCustomerAccounts();
+  }
 })();
