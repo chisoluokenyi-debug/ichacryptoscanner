@@ -907,18 +907,224 @@ app.get("/api/customer/me", customerAuth, (req,res) => {
   res.set("Cache-Control","no-store").json({ok:true,user:{id:req.customer.id,email:req.customer.email}});
 });
 
-// Customer-facing read-only summary. The owner key remains required for all paper controls.
-// This is the shared platform paper account, not an individual customer's money or earnings.
-app.get("/api/customer/paper-summary", customerAuth, async (_req,res) => {
-  // Never expose the platform owner's shared paper account as a customer's
-  // personal balance, profit, loss, or trading history.
-  res.set("Cache-Control","no-store").json({
-    initialized:false,
-    mode:"CUSTOMER PAPER ACCOUNT",
-    message:"Your personal paper account is not available yet. Customer balances and results are kept separate from the platform owner's test account.",
-    personalAccountReady:false,
-    note:"No customer funds are held and no real exchange orders are placed."
+// Customer-owned paper accounts. The server derives user_id only from the verified
+// Supabase session; customer-supplied IDs are never accepted.
+const CUSTOMER_PAPER_TABLE = "customer_paper_accounts";
+const customerPaperLocks = new Set();
+let customerPaperCycleBusy = false;
+let customerPaperLastCycleAt = null;
+let customerPaperLastCycleError = null;
+function customerPaperHeaders(extra={}) {
+  return {apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,...extra};
+}
+async function customerPaperGet(userId) {
+  const q=new URLSearchParams({select:"user_id,account,scanner_enabled,scanner_stopped,scanner_state,updated_at",user_id:"eq."+userId,limit:"1"});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/"+CUSTOMER_PAPER_TABLE+"?"+q,{headers:customerPaperHeaders({Accept:"application/json"})});
+  if(!r.ok) throw new Error("Could not load your personal paper account (HTTP "+r.status+").");
+  const rows=await r.json();
+  return rows[0]||null;
+}
+async function customerPaperSave(userId,row) {
+  const payload={user_id:userId,account:row.account||{},scanner_enabled:!!row.scanner_enabled,scanner_stopped:row.scanner_stopped!==false,scanner_state:row.scanner_state||{},updated_at:new Date().toISOString()};
+  const r=await fetch(SUPABASE_URL+"/rest/v1/"+CUSTOMER_PAPER_TABLE+"?on_conflict=user_id",{
+    method:"POST",headers:customerPaperHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=representation"}),
+    body:JSON.stringify(payload)
   });
+  if(!r.ok) throw new Error("Could not save your personal paper account (HTTP "+r.status+"): "+(await r.text()).slice(0,300));
+  const rows=await r.json().catch(()=>[]);
+  return rows[0]||payload;
+}
+function customerPaperEquity(account,markets) {
+  const byName=new Map(markets.map(m=>[m.exchange,m]));
+  const names=account.activeExchanges||Object.keys(account.cash||{});
+  if(names.some(n=>!byName.has(n))) throw new Error("Waiting for fresh BTC/USDT order books from all account exchanges.");
+  const fee=Number(account.feePercentPerSide||0)/100;
+  return names.reduce((sum,n)=>sum+Number(account.cash[n]||0)+Number(account.coin[n]||0)*byName.get(n).bid*(1-fee),0);
+}
+function customerPaperRisk(account,markets) {
+  const equity=customerPaperEquity(account,markets),today=paperLocalDayKey();
+  if(!account.dailyRisk||account.dailyRisk.dateLocal!==today)
+    account.dailyRisk={dateLocal:today,startingEquity:equity,lastEquity:equity,updatedAt:new Date().toISOString(),stopped:false,stoppedAt:null};
+  else {account.dailyRisk.lastEquity=equity;account.dailyRisk.updatedAt=new Date().toISOString();}
+  const dailyPnl=equity-Number(account.dailyRisk.startingEquity);
+  if(dailyPnl<=-PAPER_DAILY_LOSS_LIMIT_USDT&&!account.dailyRisk.stopped){account.dailyRisk.stopped=true;account.dailyRisk.stoppedAt=new Date().toISOString();}
+  const initial=Number(account.initialCapital);
+  account.accountRisk=account.accountRisk||{peakEquity:initial,stopped:false,stoppedAt:null};
+  account.accountRisk.peakEquity=Math.max(Number(account.accountRisk.peakEquity)||initial,equity);
+  if(initial>0&&equity<=initial*(1-PAPER_MAX_ACCOUNT_DRAWDOWN_PCT/100)&&!account.accountRisk.stopped){account.accountRisk.stopped=true;account.accountRisk.stoppedAt=new Date().toISOString();}
+  return {equity,dailyPnl,stopped:!!account.dailyRisk.stopped||!!account.accountRisk.stopped,
+    reason:account.dailyRisk.stopped?"Daily $2 mark-to-market loss limit reached; paused until the next Nigeria day.":account.accountRisk.stopped?"5% account drawdown safety lock reached; owner review required.":null};
+}
+function customerPaperSnapshot(row) {
+  const a=row?.account||{},trades=Array.isArray(a.trades)?a.trades:[];
+  const realizedProfit=trades.reduce((n,t)=>n+Math.max(0,Number(t.netPnl)||0),0);
+  const realizedLoss=trades.reduce((n,t)=>n+Math.max(0,-(Number(t.netPnl)||0)),0);
+  const equity=Number.isFinite(Number(a.dailyRisk?.lastEquity))?Number(a.dailyRisk.lastEquity):null;
+  return {initialized:!!(a.initialCapital&&a.cash&&a.coin),mode:"CUSTOMER PAPER ONLY",
+    scannerEnabled:!!row?.scanner_enabled,scannerStopped:row?.scanner_stopped!==false,
+    initialCapital:a.initialCapital??null,cash:a.cash||{},coin:a.coin||{},realizedPnl:Number(a.realizedPnl)||0,
+    realizedProfit,realizedLoss,totalEquity:equity,totalPnl:equity===null?null:equity-Number(a.initialCapital||0),
+    trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
+    scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
+    intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"BTCUSDT",
+    safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
+      maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
+      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,maximumSpreadPct:PAPER_MAX_SPREAD_PCT,
+      slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
+    note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used."};
+}
+async function initializeCustomerPaperAccount(capital,markets) {
+  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)
+    throw new Error("Starting paper balance must be at least $50 USDT.");
+  if(!Array.isArray(markets)||markets.length<2) throw new Error("At least two fresh exchange order books are required.");
+  const cash={},coin={},perSide=capital/(markets.length*2);
+  for(const m of markets){cash[m.exchange]=perSide;coin[m.exchange]=perSide/((m.bid+m.ask)/2);}
+  const a={symbol:"BTCUSDT",cash,coin,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),
+    feePercentPerSide:0.1,activeExchanges:markets.map(m=>m.exchange),dailyRisk:null,accountRisk:{peakEquity:capital,stopped:false,stoppedAt:null}};
+  const risk=customerPaperRisk(a,markets);
+  if(risk.stopped) throw new Error(risk.reason||"Initial risk baseline failed.");
+  return a;
+}
+async function customerPaperExecute(account,markets,state) {
+  const risk=customerPaperRisk(account,markets);
+  if(risk.stopped) return {skipped:risk.reason};
+  const trades=account.trades||[];
+  const recent=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
+  if(recent.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recent.every(t=>Number(t.netPnl)<0))
+    return {stopped:true,skipped:"Paused after two consecutive automatic losses; owner review required."};
+  const previous=state.lastBtcMidByExchange||{};
+  const mids=markets.map(m=>({exchange:m.exchange,mid:(m.bid+m.ask)/2,spread:marketSpreadPct(m)}));
+  const wide=mids.find(x=>!Number.isFinite(x.spread)||x.spread>PAPER_MAX_SPREAD_PCT);
+  if(wide)return {skipped:wide.exchange+" BTC spread exceeds the 0.10% safety limit."};
+  const volatile=mids.find(x=>previous[x.exchange]&&Math.abs((x.mid-previous[x.exchange])/previous[x.exchange])*100>PAPER_MAX_BTC_MOVE_PCT);
+  state.lastBtcMidByExchange=Object.fromEntries(mids.map(x=>[x.exchange,x.mid]));
+  if(!Object.keys(previous).length)return {skipped:"Collecting first BTC price baseline; no trade this cycle."};
+  if(volatile)return {skipped:volatile.exchange+" BTC moved more than 0.50% since the previous scan."};
+  const fee=Number(account.feePercentPerSide);
+  if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Invalid paper fee setting."};
+  const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.02),routes=[];
+  for(const buy of markets)for(const sell of markets){
+    if(buy.exchange===sell.exchange)continue;
+    if(marketSpreadPct(buy)>PAPER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_MAX_SPREAD_PCT)continue;
+    const cash=Number(account.cash[buy.exchange]||0),available=Number(account.coin[sell.exchange]||0);
+    if(cash<=0||available<=0)continue;
+    const spend=Math.min(cap,cash/(1+fee/100)),bought=depthQuote(buy.asks,spend);
+    if(!bought.filled||bought.base<=0||bought.base>available)continue;
+    const sold=depthSell(sell.bids,bought.base);if(!sold.filled)continue;
+    const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
+    const pnl=sold.quote-sellFee-bought.quote-buyFee;
+    const reserve=(bought.quote+sold.quote)*(PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE/100);
+    routes.push({buy,sell,bought,sold,buyFee,sellFee,pnl,net:pnl-reserve});
+  }
+  routes.sort((a,b)=>b.net-a.net);
+  const best=routes[0];
+  if(!best||best.net<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route cleared $0.10 net after fees and slippage reserve."};
+  const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,q=bought.base;
+  account.cash[buy.exchange]-=bought.quote+buyFee;account.coin[buy.exchange]=(account.coin[buy.exchange]||0)+q;
+  account.coin[sell.exchange]-=q;account.cash[sell.exchange]=(account.cash[sell.exchange]||0)+sold.quote-sellFee;
+  if(account.cash[buy.exchange]<-1e-8||account.coin[sell.exchange]<-1e-10)return {skipped:"Negative virtual balance prevented execution."};
+  account.realizedPnl=(Number(account.realizedPnl)||0)+pnl;
+  const trade={id:crypto.randomUUID(),at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,
+    quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.net,
+    netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
+  account.trades.unshift(trade);state.lastTrade=trade;
+  const after=customerPaperRisk(account,markets);
+  if(after.stopped)return {trade,stopped:true,skipped:after.reason};
+  return {trade};
+}
+async function customerPaperRunCycle() {
+  if(customerPaperCycleBusy||paperAuto.autoStartBlocked||!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY)return;
+  customerPaperCycleBusy=true;customerPaperLastCycleAt=new Date().toISOString();
+  try {
+    const q=new URLSearchParams({select:"user_id,account,scanner_enabled,scanner_stopped,scanner_state",scanner_enabled:"eq.true",scanner_stopped:"eq.false"});
+    const list=await fetch(SUPABASE_URL+"/rest/v1/"+CUSTOMER_PAPER_TABLE+"?"+q,{headers:customerPaperHeaders({Accept:"application/json"})});
+    if(!list.ok)throw new Error("Could not load enabled customer paper accounts (HTTP "+list.status+").");
+    const rows=await list.json();
+    if(!rows.length)return;
+    // One shared market-data scan per cycle; each customer's balance and ledger remains isolated.
+    const results=await pool(PAIRS,4,s=>scanSymbol(s,5,0.001));
+    const marketsResult=await getPaperMarkets("BTCUSDT"),markets=marketsResult.markets;
+    for(const row of rows){
+      const uid=row.user_id;if(customerPaperLocks.has(uid))continue;
+      customerPaperLocks.add(uid);
+      try {
+        if(paperAuto.autoStartBlocked)break;
+        const state=row.scanner_state||{},account=row.account||{};
+        if(!account.initialCapital){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError="Paper account requires initialization.";await customerPaperSave(uid,{...row,scanner_state:state});continue;}
+        state.scans=(Number(state.scans)||0)+1;state.lastScanAt=new Date().toISOString();
+        state.scannedPairs=results.length;state.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
+        state.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
+        try {
+          const risk=customerPaperRisk(account,markets);
+          if(risk.stopped){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError=risk.reason;}
+          else {
+            const outcome=await customerPaperExecute(account,markets,state);
+            state.lastError=outcome.skipped||null;
+            if(outcome.trade)state.lastTrade=outcome.trade;
+            if(outcome.stopped){row.scanner_enabled=false;row.scanner_stopped=true;}
+          }
+        } catch(e){state.lastError=e.message||"Fresh BTC market data unavailable; cycle skipped.";}
+        row.account=account;row.scanner_state=state;
+        await customerPaperSave(uid,row);
+      } catch(e){console.warn("Customer paper cycle failed for one account:",e.message||e);}
+      finally{customerPaperLocks.delete(uid);}
+    }
+  } catch(e){customerPaperLastCycleError=e.message||"Customer paper scheduler failed.";console.error(customerPaperLastCycleError);}
+  finally{customerPaperCycleBusy=false;}
+}
+const customerPaperTimer=setInterval(()=>customerPaperRunCycle(),AUTO_SCAN_INTERVAL_MS);
+customerPaperTimer.unref?.();
+app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
+  try{
+    const row=await customerPaperGet(req.customer.id);
+    res.set("Cache-Control","no-store").json(row?customerPaperSnapshot(row):{
+      initialized:false,mode:"CUSTOMER PAPER ONLY",personalAccountReady:false,scannerEnabled:false,scannerStopped:true,
+      message:"Choose a virtual starting balance of at least $50 USDT to create your private paper account.",
+      minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,note:"No deposits or real exchange orders."});
+  }catch(e){res.status(503).json({error:e.message||"Could not load your paper account."});}
+});
+app.post("/api/customer/paper/start",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;if(customerPaperLocks.has(uid))return res.status(409).json({error:"Your paper account is busy. Try again shortly."});
+  customerPaperLocks.add(uid);
+  try{
+    if(paperAuto.autoStartBlocked)return res.status(503).json({error:"The owner has activated the global emergency stop. Customer scanners are locked."});
+    const capital=Number(req.body?.initialCapital??PAPER_MIN_START_CAPITAL_USDT);
+    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Enter a virtual starting balance of at least $50 USDT."});
+    const marketsResult=await getPaperMarkets("BTCUSDT");
+    if(marketsResult.markets.length<2)return res.status(503).json({error:"At least two fresh exchange order books are required.",details:marketsResult.errors});
+    const old=await customerPaperGet(uid);
+    let account=old?.account;
+    if(!account?.initialCapital)account=await initializeCustomerPaperAccount(capital,marketsResult.markets);
+    const risk=customerPaperRisk(account,marketsResult.markets);
+    if(risk.stopped)return res.status(409).json({error:risk.reason||"Risk checks prevent starting."});
+    const row=await customerPaperSave(uid,{user_id:uid,account,scanner_enabled:true,scanner_stopped:false,scanner_state:{...(old?.scanner_state||{}),lastError:null,lastBtcMidByExchange:{},startedAt:new Date().toISOString()}});
+    res.set("Cache-Control","no-store").json({ok:true,...customerPaperSnapshot(row)});
+    customerPaperRunCycle();
+  }catch(e){res.status(503).json({error:e.message||"Could not start your paper scanner."});}
+  finally{customerPaperLocks.delete(uid);}
+});
+app.post("/api/customer/paper/stop",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;if(customerPaperLocks.has(uid))return res.status(409).json({error:"Your paper account is busy. Try again shortly."});
+  customerPaperLocks.add(uid);
+  try{
+    const old=await customerPaperGet(uid);if(!old)return res.status(404).json({error:"Create your paper account first."});
+    const row=await customerPaperSave(uid,{...old,scanner_enabled:false,scanner_stopped:true,scanner_state:{...(old.scanner_state||{}),lastError:"Stopped by account owner.",stoppedAt:new Date().toISOString()}});
+    res.set("Cache-Control","no-store").json({ok:true,...customerPaperSnapshot(row)});
+  }catch(e){res.status(503).json({error:e.message||"Could not stop your paper scanner."});}
+  finally{customerPaperLocks.delete(uid);}
+});
+app.post("/api/customer/paper/reset",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;if(customerPaperLocks.has(uid))return res.status(409).json({error:"Your paper account is busy. Try again shortly."});
+  customerPaperLocks.add(uid);
+  try{
+    const capital=Number(req.body?.initialCapital??PAPER_MIN_START_CAPITAL_USDT);
+    const marketsResult=await getPaperMarkets("BTCUSDT");
+    if(marketsResult.markets.length<2)return res.status(503).json({error:"At least two fresh exchange books are required."});
+    const account=await initializeCustomerPaperAccount(capital,marketsResult.markets);
+    const row=await customerPaperSave(uid,{user_id:uid,account,scanner_enabled:false,scanner_stopped:true,scanner_state:{lastError:"Account reset by customer.",lastBtcMidByExchange:{}}});
+    res.set("Cache-Control","no-store").json({ok:true,...customerPaperSnapshot(row)});
+  }catch(e){res.status(400).json({error:e.message||"Could not reset your paper account."});}
+  finally{customerPaperLocks.delete(uid);}
 });
 
 async function vaultRequest(method,userId,exchangeId,encrypted) {
