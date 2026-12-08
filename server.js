@@ -475,7 +475,7 @@ async function refreshPaperMarkToMarket() {
   return paperMarkRefreshPromise;
 }
 app.get("/api/paper/ledger",(_req,res)=>res.set("Cache-Control","no-store").json(paperLedgerStatus()));
-app.get("/api/paper/state", requirePaperAdmin, async (_req,res) => {
+app.get("/api/paper/state", async (_req,res) => {
   const refresh = await refreshPaperMarkToMarket().catch(error => ({ ok:false, reason:error.message || "Quote refresh failed." }));
   const snapshot = paperSnapshot();
   snapshot.dailyMarkToMarketStale = !!paperAccount && !refresh.ok;
@@ -634,9 +634,42 @@ async function runAutomaticCycle() {
 }
 let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
 autoTimer.unref?.();
-// Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
+// Bootstrap a persistent virtual account automatically; no owner key or manual reset is needed.
+async function ensureAutomaticPaperAccount() {
+  if (!paperLedgerReady || paperAuto.running || paperExecutionBusy) return;
+  try {
+    if (!paperAccount) {
+      const capital = PAPER_MIN_START_CAPITAL_USDT;
+      const { markets, errors } = await getPaperMarkets("BTCUSDT");
+      if (markets.length < 2) throw new Error("Waiting for at least two fresh exchange order books. " + errors.join(" | "));
+      const perSide = capital / (markets.length * 2), cash = {}, coin = {};
+      for (const market of markets) { cash[market.exchange] = perSide; coin[market.exchange] = perSide / ((market.bid + market.ask) / 2); }
+      paperAccount = { symbol:"BTCUSDT", cash, coin, initialCapital:capital, realizedPnl:0, trades:[], startedAt:new Date().toISOString(), feePercentPerSide:0.1, activeExchanges:markets.map(m=>m.exchange), dailyRisk:null };
+      const risk = updatePaperRisk(markets);
+      if (!risk.ok) throw new Error(risk.reason || "Fresh risk baseline is not ready.");
+      const saved = await persistPaperAccount();
+      if (!saved.ok) throw new Error(saved.error || "Could not save the initial paper account.");
+      console.log("Automatically initialized $50 virtual paper account.");
+    }
+    if (!paperAuto.enabled) {
+      paperAuto.enabled = true;
+      paperAuto.lastError = null;
+      const saved = await persistPaperAccount();
+      if (!saved.ok) { paperAuto.enabled = false; throw new Error(saved.error || "Could not persist automatic mode."); }
+      console.log("Automatic paper scanner enabled; five-minute cycle.");
+      runAutomaticCycle();
+    }
+  } catch (error) {
+    paperAuto.lastError = error.message || "Automatic paper setup is waiting for market data.";
+    console.warn("Automatic paper bootstrap:", paperAuto.lastError);
+  }
+}
+// Retry initialization when the service starts before exchange books are ready.
+const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.enabled) ensureAutomaticPaperAccount(); }, 60000);
+paperBootstrapTimer.unref?.();
+// Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
@@ -898,4 +931,4 @@ app.delete("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
 });
 
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
-restorePaperAccount().finally(()=>app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT)));
+restorePaperAccount().finally(()=>{app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT));setTimeout(()=>ensureAutomaticPaperAccount(),1500);});
