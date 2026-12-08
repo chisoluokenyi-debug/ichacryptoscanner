@@ -667,6 +667,85 @@ function encryptSecret(value) {
   return {v:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),data:data.toString("base64")};
 }
 
+
+/* Email-only customer registration. Accounts are confirmed server-side; no OTP is sent. */
+const registrationAttempts = new Map();
+app.set("trust proxy", 1);
+app.post("/api/customer/register", async (req,res) => {
+  const now=Date.now(), ip=req.ip||"unknown";
+  const recent=(registrationAttempts.get(ip)||[]).filter(t=>now-t<15*60*1000);
+  if(recent.length>=5) return res.status(429).json({error:"Too many attempts. Wait 15 minutes and try again."});
+  recent.push(now); registrationAttempts.set(ip,recent);
+  const email=typeof req.body?.email==="string"?req.body.email.trim().toLowerCase():"";
+  const password=typeof req.body?.password==="string"?req.body.password:"";
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({error:"Enter a valid email address."});
+  if(password.length<8||password.length>128) return res.status(400).json({error:"Password must be 8 to 128 characters."});
+  const base=(process.env.SUPABASE_URL||"").replace(/\/+$/,"");
+  const service=String(process.env.SUPABASE_SERVICE_ROLE_KEY||"").trim();
+  const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
+  if(!base||!service||!publishable) return res.status(503).json({error:"Registration service is not fully configured. Please try again later."});
+  try {
+    const created=await fetch(base+"/auth/v1/admin/users",{
+      method:"POST",
+      headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},
+      body:JSON.stringify({email,password,email_confirm:true})
+    });
+    const user=await created.json().catch(()=>({}));
+    if(!created.ok) {
+      const detail=String(user.msg||user.message||user.error_description||user.error||"");
+      if(created.status===422||/already|exists|registered|duplicate/i.test(detail))
+        return res.status(409).json({error:"This email is already registered. Use the existing account."});
+      console.warn("Customer registration rejected:",created.status,detail);
+      return res.status(400).json({error:"Account could not be created. Check the email and try again."});
+    }
+    const signed=await fetch(base+"/auth/v1/token?grant_type=password",{
+      method:"POST",
+      headers:{apikey:publishable,"Content-Type":"application/json"},
+      body:JSON.stringify({email,password})
+    });
+    const session=await signed.json().catch(()=>({}));
+    if(!signed.ok||!session.access_token) {
+      console.warn("Customer created; automatic sign-in pending:",signed.status);
+      return res.status(201).json({ok:true,accountCreated:true,session:null,message:"Account created. Sign-in will be added next."});
+    }
+    res.status(201).set("Cache-Control","no-store").json({
+      ok:true,accountCreated:true,
+      session:{access_token:session.access_token,refresh_token:session.refresh_token,expires_at:session.expires_at,expires_in:session.expires_in,token_type:session.token_type,user:session.user},
+      message:"Your account was created successfully."
+    });
+  } catch(error) {
+    console.error("Customer registration service error:",error.message||error);
+    res.status(503).json({error:"Registration service is temporarily unavailable. Try again."});
+  }
+});
+
+async function customerAuth(req,res,next) {
+  try {
+    const token=(req.get("authorization")||"").replace(/^Bearer\\s+/i,"").trim();
+    if(!token) return res.status(401).json({error:"Sign in to continue."});
+    const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
+    const service=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if(!base||!service) return res.status(503).json({error:"Customer account service is not configured."});
+    const response=await fetch(base+"/auth/v1/user",{headers:{apikey:service,Authorization:"Bearer "+token}});
+    if(!response.ok) return res.status(401).json({error:"Your session is invalid or expired. Please sign in again."});
+    const user=await response.json();
+    if(!user.id) return res.status(401).json({error:"Unable to verify customer account."});
+    req.customer={id:user.id,email:user.email}; next();
+  } catch(error) { res.status(503).json({error:"Customer authentication temporarily unavailable."}); }
+}
+async function vaultRequest(method,userId,exchangeId,encrypted) {
+  const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
+  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url=base+"/rest/v1/exchange_connections";
+  const headers={apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"return=minimal"};
+  if(method==="DELETE") {
+    const q=new URLSearchParams({user_id:"eq."+userId,exchange_id:"eq."+exchangeId});
+    return fetch(url+"?"+q,{method,headers});
+  }
+  const body={user_id:userId,exchange_id:exchangeId,encrypted_credentials:encrypted,connection_status:"saved",updated_at:new Date().toISOString()};
+  return fetch(url+"?on_conflict=user_id,exchange_id",{method:"POST",headers:{...headers,Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
+}
+
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
   try {
     const base=process.env.SUPABASE_URL.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
