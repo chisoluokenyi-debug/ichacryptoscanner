@@ -195,15 +195,19 @@ async function mexc(symbol) {
 const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
-const PAPER_MIN_NET_PROFIT_USDT = 0.05; // Small but positive paper-only net threshold after fees and slippage reserve; never a guarantee.
+const PAPER_MIN_NET_PROFIT_USDT = 0.10;
 const PAPER_MIN_START_CAPITAL_USDT = 50;
-const PAPER_MAX_START_CAPITAL_USDT = 1000000000; // Numeric safety bound; no practical customer-facing cap.
-const PAPER_DAILY_LOSS_LIMIT_USDT = 2; // Virtual account mark-to-market daily stop.
+const PAPER_MAX_START_CAPITAL_USDT = 1000000000;
+const PAPER_DAILY_LOSS_LIMIT_USDT = 1;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
-const PAPER_MAX_SPREAD_PCT = 0.20;
+const PAPER_MAX_SPREAD_PCT = 0.10;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
-const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.10;
-const PAPER_BUILD_VERSION = "2026-12-08-all-coins-scan-v1";
+const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
+const PAPER_MAX_AUTO_TRADE_USDT = 1;
+const PAPER_MAX_DAILY_AUTO_TRADES = 5;
+const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
+const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
+const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v2";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -423,14 +427,24 @@ function updatePaperRisk(markets) {
     paperAccount.dailyRisk.lastEquity = equity;
     paperAccount.dailyRisk.updatedAt = new Date().toISOString();
   }
-  const risk = paperAccount.dailyRisk;
-  const dailyPnl = equity - risk.startingEquity;
-  if (dailyPnl <= -PAPER_DAILY_LOSS_LIMIT_USDT && !risk.stopped) {
-    risk.stopped = true;
-    risk.stoppedAt = new Date().toISOString();
+  const daily = paperAccount.dailyRisk;
+  const dailyPnl = equity - daily.startingEquity;
+  if (dailyPnl <= -PAPER_DAILY_LOSS_LIMIT_USDT && !daily.stopped) {
+    daily.stopped = true;
+    daily.stoppedAt = new Date().toISOString();
   }
-  return {ok:!risk.stopped,equity,dailyPnl,stopped:risk.stopped,
-    reason:risk.stopped ? "The $2 daily mark-to-market loss stop is active until the next Nigeria day (WAT)." : null};
+  const initial = Number(paperAccount.initialCapital);
+  if (!paperAccount.accountRisk || typeof paperAccount.accountRisk !== "object")
+    paperAccount.accountRisk = {peakEquity:initial,stopped:false,stoppedAt:null};
+  paperAccount.accountRisk.peakEquity = Math.max(Number(paperAccount.accountRisk.peakEquity)||initial,equity);
+  if (Number.isFinite(initial) && initial>0 && equity<=initial*(1-PAPER_MAX_ACCOUNT_DRAWDOWN_PCT/100) && !paperAccount.accountRisk.stopped) {
+    paperAccount.accountRisk.stopped=true;
+    paperAccount.accountRisk.stoppedAt=new Date().toISOString();
+  }
+  const stopped=!!daily.stopped||!!paperAccount.accountRisk.stopped;
+  return {ok:!stopped,equity,dailyPnl,stopped,
+    reason:daily.stopped?"Daily mark-to-market loss limit reached; paused until the next Nigeria day (WAT).":
+      (paperAccount.accountRisk.stopped?"Maximum account drawdown reached; automatic trading locked for review.":null)};
 }
 function paperRiskStatus() {
   const risk = paperAccount?.dailyRisk;
@@ -441,8 +455,10 @@ function paperRiskStatus() {
     dailyLossLimitReached:!!risk?.stopped,dailyLossStopActive:!!risk?.stopped,
     paperExecutionMinNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,
     maxPaperSpreadPct:PAPER_MAX_SPREAD_PCT,maxBtcMovePctBetweenScans:PAPER_MAX_BTC_MOVE_PCT,
-    slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,
-    riskStopMethod:"mark-to-market virtual equity using fresh BTCUSDT bids after estimated sell fees"};
+    slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
+    maxDailyAutoTrades:PAPER_MAX_DAILY_AUTO_TRADES,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
+    maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,accountRiskStopped:!!paperAccount?.accountRisk?.stopped,
+    riskStopMethod:"$1 daily loss stop, 5% account drawdown lock, $1 max trade, five trades per WAT day, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
 }
 function paperSnapshot() {
   if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
@@ -564,40 +580,76 @@ const AUTO_SCAN_INTERVAL_MS = 5 * 60 * 1000;
 let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, scannedPairs:0, scanErrors:0, opportunities:[], lastBtcMidByExchange:{} };
 async function executeAutoPaperBTC(markets) {
   if(!paperAccount)return {skipped:"Paper account is not initialized."};
+  if(!paperLedgerReady)return {skipped:"Safety lock: durable ledger unavailable; no paper trade allowed."};
+  if(!Array.isArray(markets)||markets.length<2)return {skipped:"Safety lock: fewer than two fresh exchange books."};
   const risk=updatePaperRisk(markets);
   if(!risk.ok){if(risk.stopped)paperAuto.enabled=false;return {skipped:risk.reason||"Fresh market risk check unavailable."};}
-  const routes=[],fee=paperAccount.feePercentPerSide;
+  const active=paperAccount.activeExchanges||[];
+  const byName=new Map(markets.map(m=>[m.exchange,m]));
+  if(active.some(name=>!byName.has(name)))return {skipped:"Safety lock: required exchange quote missing."};
+  for(const m of markets){
+    if(!Number.isFinite(m.bid)||!Number.isFinite(m.ask)||m.bid<=0||m.ask<=m.bid||
+       !Array.isArray(m.bids)||!Array.isArray(m.asks)||!m.bids.length||!m.asks.length||
+       m.bids.some(([p,q])=>!Number.isFinite(p)||!Number.isFinite(q)||p<=0||q<=0)||
+       m.asks.some(([p,q])=>!Number.isFinite(p)||!Number.isFinite(q)||p<=0||q<=0))
+      return {skipped:"Safety lock: invalid or incomplete order-book data."};
+    const spread=marketSpreadPct(m);
+    if(!Number.isFinite(spread)||spread>PAPER_MAX_SPREAD_PCT)
+      return {skipped:"Safety lock: "+m.exchange+" BTC spread exceeds "+PAPER_MAX_SPREAD_PCT+"%."};
+  }
+  const today=paperLocalDayKey();
+  const trades=Array.isArray(paperAccount.trades)?paperAccount.trades:[];
+  const todaysTrades=trades.filter(t=>t.automatic&&t.at&&paperLocalDayKey(new Date(t.at))===today);
+  if(todaysTrades.length>=PAPER_MAX_DAILY_AUTO_TRADES)return {skipped:"Daily automatic trade limit reached ("+PAPER_MAX_DAILY_AUTO_TRADES+")."};
+  const recentLosses=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
+  if(recentLosses.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recentLosses.every(t=>Number(t.netPnl)<0)){
+    paperAuto.enabled=false;
+    return {skipped:"Safety lock: two consecutive automatic losses; paused for review."};
+  }
+  const fee=Number(paperAccount.feePercentPerSide);
+  if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Safety lock: invalid or excessive fee setting."};
+  const equity=Number(risk.equity);
+  if(!Number.isFinite(equity)||equity<=0)return {skipped:"Safety lock: invalid account equity."};
+  const positionCap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.02);
+  const routes=[];
   for(const buy of markets)for(const sell of markets){
     if(buy.exchange===sell.exchange)continue;
-    if(marketSpreadPct(buy)>PAPER_MAX_SPREAD_PCT || marketSpreadPct(sell)>PAPER_MAX_SPREAD_PCT)continue;
-    const spend=Math.min(5,(paperAccount.cash[buy.exchange]||0)/(1+fee/100));
-    const availableCoin=paperAccount.coin[sell.exchange]||0;
-    if(spend<=0||availableCoin<=0)continue;
+    const buySpread=marketSpreadPct(buy),sellSpread=marketSpreadPct(sell);
+    if(!Number.isFinite(buySpread)||!Number.isFinite(sellSpread)||buySpread>PAPER_MAX_SPREAD_PCT||sellSpread>PAPER_MAX_SPREAD_PCT)continue;
+    const cash=Number(paperAccount.cash?.[buy.exchange]||0),availableCoin=Number(paperAccount.coin?.[sell.exchange]||0);
+    if(!Number.isFinite(cash)||!Number.isFinite(availableCoin)||cash<=0||availableCoin<=0)continue;
+    const spend=Math.min(positionCap,cash/(1+fee/100));
+    if(spend<=0)continue;
     const bought=depthQuote(buy.asks,spend);
-    if(!bought.filled||bought.base<=0||bought.base>availableCoin)continue;
+    if(!bought.filled||!Number.isFinite(bought.base)||!Number.isFinite(bought.quote)||bought.base<=0||bought.base>availableCoin)continue;
     const sold=depthSell(sell.bids,bought.base);
-    if(!sold.filled)continue;
-    const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100,pnl=sold.quote-sellFee-bought.quote-buyFee;
+    if(!sold.filled||!Number.isFinite(sold.quote)||sold.quote<=0)continue;
+    const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
+    const pnl=sold.quote-sellFee-bought.quote-buyFee;
     const slippageReserve=(bought.quote+sold.quote)*(PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE/100);
     const netAfterReserve=pnl-slippageReserve;
-    routes.push({buy,sell,bought,sold,buyFee,sellFee,pnl,slippageReserve,netAfterReserve});
+    if(Number.isFinite(netAfterReserve))routes.push({buy,sell,bought,sold,buyFee,sellFee,pnl,slippageReserve,netAfterReserve});
   }
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
-  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $0.05 paper net threshold after fees and slippage reserve.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE};
+  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $"+PAPER_MIN_NET_PROFIT_USDT.toFixed(2)+" net threshold after fees and slippage reserve."};
   const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
   paperAccount.coin[sell.exchange]-=quantity;
   paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee;
+  if(paperAccount.cash[buy.exchange]<-1e-8||paperAccount.coin[sell.exchange]<-1e-10){
+    paperAccount=beforeTrade;
+    return {skipped:"Safety lock: trade would create a negative virtual balance."};
+  }
   paperAccount.realizedPnl+=pnl;
-  const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netPercent:pnl/bought.quote*100,automatic:true};
+  const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.netAfterReserve,netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
   paperAccount.trades.unshift(trade);paperAuto.lastTrade=trade;
   const afterRisk=updatePaperRisk(markets);
   if(!afterRisk.ok)paperAuto.enabled=false;
   const saved=await persistPaperAccount();
-  if(!saved.ok){paperAccount=beforeTrade;paperAuto.lastTrade=null;paperAuto.enabled=false;return {skipped:"Automatic paper trade was rolled back because Supabase did not confirm saving it: "+saved.error};}
+  if(!saved.ok){paperAccount=beforeTrade;paperAuto.lastTrade=null;paperAuto.enabled=false;return {skipped:"Trade rolled back because Supabase did not confirm saving: "+saved.error};}
   return {trade,risk:paperRiskStatus(),ledger:paperLedgerStatus()};
 }
 async function runAutomaticCycle() {
@@ -673,7 +725,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all configured USDT pairs across Binance, Bybit, OKX and MEXC and ranks the best opportunities; automatic paper execution remains BTCUSDT only pending per-coin virtual inventory support; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution remains BTCUSDT only; $1 maximum trade, $1 daily loss stop, 5% account drawdown lock, five trades per WAT day, pause after two consecutive losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% spread, and no trade unless order-book and Supabase checks pass."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
