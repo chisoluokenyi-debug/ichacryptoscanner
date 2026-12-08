@@ -162,6 +162,7 @@
       $("cust-password").placeholder = signupMode ? "Create a password (minimum 8 characters)" : "Enter your account password";
       $("cust-email").placeholder = signupMode ? "Email or phone (+234…)" : "Registered email address or phone (+234…)";
       $("cust-email").setAttribute("autocomplete", signupMode ? "username" : "username");
+      signupButton.textContent = "Create account";
       signupButton.hidden = !signupMode;
       loginButton.hidden = signupMode;
       resetButton.hidden = signupMode;
@@ -185,7 +186,15 @@
       $("cust-mode-prompt").hidden = true;
     }
     googleButton?.addEventListener("click", startGoogleSignIn);
-    finishGoogleSignIn();
+    if (recoveryMode) {
+      signupButton.disabled = true;
+      finishGoogleSignIn().then(() => {
+        signupButton.disabled = !token;
+        if (!token) status("This password reset link is invalid or expired. Request a new reset email.");
+      });
+    } else {
+      finishGoogleSignIn();
+    }
 
     signupForm?.addEventListener("submit", async event => {
       event.preventDefault();
