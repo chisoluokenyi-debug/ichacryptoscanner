@@ -308,43 +308,87 @@ app.get("/api/scan-all", async (req,res) => {
 
 let paperAccount = null;
 const SUPABASE_URL = String(process.env.SUPABASE_URL || "").replace(new RegExp("/+$"), "");
-const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 let paperLedgerReady = false;
+let paperLedgerLastSavedAt = null;
+let paperLedgerLastError = null;
+let paperLedgerLastRestoreAt = null;
+function paperLedgerStatus() {
+  return {
+    configured:!!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY),
+    connected:paperLedgerReady,
+    table:"public.paper_account_state",
+    lastSavedAt:paperLedgerLastSavedAt,
+    lastRestoreAt:paperLedgerLastRestoreAt,
+    error:paperLedgerLastError
+  };
+}
+function supabaseHeaders(extra={}) {
+  // The apikey header supports both legacy service_role JWTs and newer sb_secret_ keys.
+  return { apikey:SUPABASE_SERVICE_ROLE_KEY, ...extra };
+}
 async function persistPaperAccount() {
-  if (!paperAccount || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return { ok:false, configured:false };
+  if (!paperAccount) return {ok:false,configured:!!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY),error:"Paper account is not initialized."};
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    paperLedgerReady = false;
+    paperLedgerLastError = "Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Render.";
+    return {ok:false,configured:false,error:paperLedgerLastError};
+  }
   try {
     const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
       method:"POST",
-      headers:{ apikey:SUPABASE_SERVICE_ROLE_KEY, Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY, "Content-Type":"application/json", Prefer:"resolution=merge-duplicates,return=minimal" },
-      body:JSON.stringify({ id:"primary", state:{account:paperAccount}, updated_at:new Date().toISOString() })
+      headers:supabaseHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),
+      body:JSON.stringify({id:"primary",state:{account:paperAccount},updated_at:new Date().toISOString()})
     });
-    if (!response.ok) throw new Error("Paper ledger save failed (HTTP "+response.status+").");
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0,500);
+      throw new Error("Supabase save failed (HTTP "+response.status+"): "+detail);
+    }
     paperLedgerReady = true;
-    return {ok:true,configured:true};
+    paperLedgerLastSavedAt = new Date().toISOString();
+    paperLedgerLastError = null;
+    return {ok:true,configured:true,savedAt:paperLedgerLastSavedAt};
   } catch (error) {
     paperLedgerReady = false;
-    console.warn(error.message || error);
-    return {ok:false,configured:true,error:error.message || "Paper ledger save failed."};
+    paperLedgerLastError = error.message || "Paper ledger save failed.";
+    console.warn(paperLedgerLastError);
+    return {ok:false,configured:true,error:paperLedgerLastError};
   }
 }
 async function restorePaperAccount() {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    console.warn("Paper ledger not connected: set SUPABASE_SERVICE_ROLE_KEY in Render to enable durable paper history.");
-    return false;
+    paperLedgerReady = false;
+    paperLedgerLastError = "Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Render.";
+    console.warn("Paper ledger not connected: "+paperLedgerLastError);
+    return {ok:false,configured:false,restored:false,error:paperLedgerLastError};
   }
-  const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?id=eq.primary&select=state", {
-    headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"}
-  });
-  if (!response.ok) throw new Error("Paper ledger restore failed (HTTP "+response.status+").");
-  const rows = await response.json();
-  paperLedgerReady = true;
-  const account = rows?.[0]?.state?.account;
-  if (account && account.cash && account.coin && Array.isArray(account.trades)) {
-    paperAccount = account;
-    console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase.");
-    return true;
+  try {
+    const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?id=eq.primary&select=state,updated_at", {
+      headers:supabaseHeaders({Accept:"application/json"})
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0,500);
+      throw new Error("Supabase restore failed (HTTP "+response.status+"): "+detail);
+    }
+    const rows = await response.json();
+    paperLedgerReady = true;
+    paperLedgerLastRestoreAt = new Date().toISOString();
+    paperLedgerLastError = null;
+    const account = rows?.[0]?.state?.account;
+    if (account && account.cash && account.coin && Array.isArray(account.trades)) {
+      paperAccount = account;
+      paperLedgerLastSavedAt = rows[0].updated_at || null;
+      console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase.");
+      return {ok:true,configured:true,restored:true,trades:account.trades.length};
+    }
+    console.log("Supabase paper ledger connected; no saved paper account exists yet.");
+    return {ok:true,configured:true,restored:false};
+  } catch (error) {
+    paperLedgerReady = false;
+    paperLedgerLastError = error.message || "Paper ledger restore failed.";
+    console.error(paperLedgerLastError);
+    return {ok:false,configured:true,restored:false,error:paperLedgerLastError};
   }
-  return false;
 }
 async function getPaperMarkets(symbol) {
   const settled = await Promise.allSettled(EXCHANGES.map(fn => fn(symbol)));
@@ -401,7 +445,8 @@ function paperSnapshot() {
     initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,
     trades:paperAccount.trades,startedAt:paperAccount.startedAt,
     persistenceEnabled:paperLedgerReady,
-    note:(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) ? "Virtual balances only. Paper account and trade history are saved to Supabase." : "Virtual balances only. Ledger storage is not connected; account resets if the service restarts. Set SUPABASE_SERVICE_ROLE_KEY in Render."};
+    persistence:paperLedgerStatus(),
+    note:paperLedgerReady ? "Virtual balances only. Latest paper account state is saved to Supabase." : "Virtual balances only. Durable ledger is not confirmed; do not rely on this account surviving a service restart."};
 }
 let paperMarkRefreshAt = 0;
 let paperMarkRefreshPromise = null;
@@ -413,11 +458,12 @@ async function refreshPaperMarkToMarket() {
     const { markets, errors } = await getPaperMarkets("BTCUSDT");
     const risk = updatePaperRisk(markets);
     paperMarkRefreshAt = Date.now();
-    if (risk.ok) await persistPaperAccount();
-    return { ...risk, errors };
+    const saved=await persistPaperAccount();
+    return { ...risk, persistence:saved, errors };
   })().finally(() => { paperMarkRefreshPromise = null; });
   return paperMarkRefreshPromise;
 }
+app.get("/api/paper/ledger",(_req,res)=>res.set("Cache-Control","no-store").json(paperLedgerStatus()));
 app.get("/api/paper/state", async (_req,res) => {
   const refresh = await refreshPaperMarkToMarket().catch(error => ({ ok:false, reason:error.message || "Quote refresh failed." }));
   const snapshot = paperSnapshot();
@@ -442,8 +488,11 @@ app.post("/api/paper/reset", requirePaperAdmin, async (req,res) => {
     const risk=updatePaperRisk(markets);
     if(!risk.ok)return res.status(503).json({error:risk.reason || "Could not initialize a fresh risk baseline.",details:errors});
     paperAuto.enabled=false;
-    await persistPaperAccount();
-    res.set("Cache-Control","no-store").json(paperSnapshot());
+    const saved=await persistPaperAccount();
+    const snapshot=paperSnapshot();
+    res.set("Cache-Control","no-store");
+    if(!saved.ok) return res.status(503).json({error:"Paper account was initialized in memory but Supabase did not confirm saving it. Check ledger settings before relying on persistence.",details:saved.error,account:snapshot});
+    res.json({...snapshot,saveConfirmed:true});
   } catch(e){res.status(500).json({error:e.message||"Could not initialize paper account."});}
   finally { paperExecutionBusy=false; }
 });
@@ -455,6 +504,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     if(paperExecutionBusy)return res.status(409).json({error:"Another paper execution is in progress. Try again after it finishes."});
     paperExecutionBusy=true;
+    const beforeTrade=structuredClone(paperAccount);
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     paperAccount.feePercentPerSide=fee;
     const risk=updatePaperRisk(markets);
@@ -489,8 +539,9 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     paperAccount.trades.unshift(trade);paperAccount.feePercentPerSide=fee;
     const afterRisk=updatePaperRisk(markets);
     if(!afterRisk.ok)paperAuto.enabled=false;
-    await persistPaperAccount();
-    res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
+    const saved=await persistPaperAccount();
+    if(!saved.ok){paperAccount=beforeTrade;return res.status(503).json({error:"Simulated trade was rolled back because Supabase did not confirm saving it.",details:saved.error});}
+    res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),ledger:paperLedgerStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
   }catch(e){res.status(500).json({error:e.message||"Paper trade simulation failed."});}
   finally { paperExecutionBusy=false; }
 });
@@ -521,6 +572,7 @@ async function executeAutoPaperBTC(markets) {
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
   if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $1.25 paper net threshold after fees and slippage reserve.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE};
+  const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -531,8 +583,9 @@ async function executeAutoPaperBTC(markets) {
   paperAccount.trades.unshift(trade);paperAuto.lastTrade=trade;
   const afterRisk=updatePaperRisk(markets);
   if(!afterRisk.ok)paperAuto.enabled=false;
-  await persistPaperAccount();
-  return {trade,risk:paperRiskStatus()};
+  const saved=await persistPaperAccount();
+  if(!saved.ok){paperAccount=beforeTrade;paperAuto.lastTrade=null;paperAuto.enabled=false;return {skipped:"Automatic paper trade was rolled back because Supabase did not confirm saving it: "+saved.error};}
+  return {trade,risk:paperRiskStatus(),ledger:paperLedgerStatus()};
 }
 async function runAutomaticCycle() {
   if(!paperAuto.enabled||paperAuto.running||paperExecutionBusy)return;
@@ -562,7 +615,10 @@ async function runAutomaticCycle() {
     if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until next UTC day.";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
-  finally{paperAuto.running=false;paperExecutionBusy=false;if(paperAccount)await persistPaperAccount().catch(error=>console.warn(error.message));}
+  finally{
+    paperAuto.running=false;paperExecutionBusy=false;
+    if(paperAccount){const saved=await persistPaperAccount();if(!saved.ok){paperAuto.enabled=false;paperAuto.lastError="Automatic mode paused: Supabase save failed. "+saved.error;}}
+  }
 }
 let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_SCAN_INTERVAL_MS);
 autoTimer.unref?.();
@@ -579,12 +635,13 @@ app.post("/api/paper/auto/start",requirePaperAdmin,async(_req,res)=>{
   }
   const risk=updatePaperRisk(markets);
   if(!risk.ok)return res.status(409).json({error:risk.reason||"Cannot start until a fresh risk check succeeds.",details:errors,risk:paperRiskStatus()});
+  const saved=await persistPaperAccount();
+  if(!saved.ok) return res.status(503).json({error:"Automatic paper mode was not started because Supabase did not confirm saving the paper account.",details:saved.error,ledger:paperLedgerStatus()});
   paperAuto.enabled=true;paperAuto.lastError=null;
-  await persistPaperAccount();
   runAutomaticCycle();
-  res.set("Cache-Control","no-store").json({ok:true,...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000});
+  res.set("Cache-Control","no-store").json({ok:true,...paperAuto,...paperRiskStatus(),ledger:paperLedgerStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000});
 });
 app.post("/api/paper/auto/stop",requirePaperAdmin,(_req,res)=>{paperAuto.enabled=false;res.set("Cache-Control","no-store").json({ok:true,...paperAuto});});
 
 app.get("*",(_req,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
-restorePaperAccount().catch(error=>console.error(error.message)).finally(()=>app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT)));
+restorePaperAccount().finally(()=>app.listen(PORT,()=>console.log("ICHA Crypto Scanner listening on "+PORT)));
