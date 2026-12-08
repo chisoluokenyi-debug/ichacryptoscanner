@@ -8,7 +8,7 @@
     event.preventDefault();
     const email=document.getElementById("login-email").value.trim().toLowerCase();
     const password=document.getElementById("login-password").value;
-    if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)){status.textContent="Enter a valid email address.";return;}
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){status.textContent="Enter a valid email address.";return;}
     if(!password){status.textContent="Enter your password.";return;}
     button.disabled=true;button.textContent="Signing in…";status.textContent="Checking your account…";
     try{
