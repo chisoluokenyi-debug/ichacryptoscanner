@@ -719,6 +719,44 @@ app.post("/api/customer/register", async (req,res) => {
   }
 });
 
+/* Email/password customer login. No OTP is used. */
+const loginAttempts = new Map();
+app.post("/api/customer/login", async (req,res) => {
+  const now=Date.now(), ip=req.ip||"unknown";
+  const recent=(loginAttempts.get(ip)||[]).filter(t=>now-t<15*60*1000);
+  if(recent.length>=10) return res.status(429).json({error:"Too many login attempts. Wait 15 minutes and try again."});
+  recent.push(now); loginAttempts.set(ip,recent);
+  const email=typeof req.body?.email==="string"?req.body.email.trim().toLowerCase():"";
+  const password=typeof req.body?.password==="string"?req.body.password:"";
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!password||password.length>128)
+    return res.status(400).json({error:"Enter your registered email and password."});
+  const base=(process.env.SUPABASE_URL||"").replace(/\\/+$/,"");
+  const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
+  if(!base||!publishable) return res.status(503).json({error:"Login service is not configured. Please try again later."});
+  try {
+    const response=await fetch(base+"/auth/v1/token?grant_type=password",{
+      method:"POST",
+      headers:{apikey:publishable,"Content-Type":"application/json"},
+      body:JSON.stringify({email,password})
+    });
+    const session=await response.json().catch(()=>({}));
+    if(!response.ok||!session.access_token) {
+      if(response.status===400||response.status===401)
+        return res.status(401).json({error:"Email or password is incorrect. Check your details and try again."});
+      console.warn("Customer login rejected:",response.status,session.msg||session.message||session.error||"");
+      return res.status(response.status===429?429:503).json({error:response.status===429?"Too many attempts. Wait and try again.":"Login is temporarily unavailable. Please try again."});
+    }
+    res.set("Cache-Control","no-store").json({
+      ok:true,
+      session:{access_token:session.access_token,refresh_token:session.refresh_token,expires_at:session.expires_at,expires_in:session.expires_in,token_type:session.token_type,user:session.user},
+      message:"You are now signed in."
+    });
+  } catch(error) {
+    console.error("Customer login service error:",error.message||error);
+    res.status(503).json({error:"Login service is temporarily unavailable. Try again."});
+  }
+});
+
 async function customerAuth(req,res,next) {
   try {
     const token=(req.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
