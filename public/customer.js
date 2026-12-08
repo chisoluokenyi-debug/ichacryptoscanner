@@ -56,6 +56,9 @@
   }
 
   function showSignedIn(email) {
+    $("cust-auth-area").hidden = true;
+    $("customer-dashboard").hidden = false;
+    $("dashboard-greeting").textContent = "Welcome to your dashboard, " + (email || "customer");
     $("exchange-vault").hidden = false;
     status("Signed in as " + (email || "customer") + ". Your connections are private to your account.");
     loadConnections();
@@ -252,6 +255,8 @@
         const data = await authRequest("token?grant_type=password", { [id.kind]: id.value, password });
         if (!saveSession(data, id.value)) throw new Error("Your account was created, but automatic sign-in failed. Please use the sign-in option.");
         status("Account created successfully. No OTP required. You are now signed in.");
+      } catch (error) {
+        status("Registration failed: " + (error?.message || "Please try again."));
       } finally {
         signupButton.disabled = false;
         signupButton.textContent = "Create account";
@@ -290,13 +295,17 @@
       }
     });
 
-    $("cust-logout")?.addEventListener("click", () => {
+    function signOut() {
       token = null; refreshToken = null;
       localStorage.removeItem(tokenKey);
       localStorage.removeItem(refreshKey);
       $("exchange-vault").hidden = true;
-      status("Signed out.");
-    });
+      $("customer-dashboard").hidden = true;
+      $("cust-auth-area").hidden = false;
+      status("Signed out. You can sign in again.");
+    }
+    $("cust-logout")?.addEventListener("click", signOut);
+    $("dashboard-logout")?.addEventListener("click", signOut);
 
     $("cust-save")?.addEventListener("click", async () => {
       const button = $("cust-save");
