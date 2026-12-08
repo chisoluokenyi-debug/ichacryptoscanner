@@ -7,3 +7,5 @@
 #customer-dashboard[hidden]{display:none}.dashboard-menu{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}.dashboard-menu a,.dashboard-menu button{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 14px;border:1px solid #314765;border-radius:9px;background:#0a1424;color:#dceaff;text-decoration:none;font-size:12px;font-weight:700}.dashboard-menu a:hover{border-color:#49d6c5;color:#65e1d0}.dashboard-menu .secondary{background:#243650;color:#eaf1ff;border:1px solid #3b506d}#customer-dashboard h4{margin:4px 0;font-size:18px}@media(max-width:600px){.dashboard-menu{display:grid;grid-template-columns:1fr 1fr}.dashboard-menu a,.dashboard-menu button{width:100%;padding:0 8px;font-size:11px}}
 
 #cust-auth-area[hidden]{display:none!important}
+
+.hero[hidden]{display:none!important}#summary[hidden],#scanner[hidden],#opportunities[hidden],#paper-trading[hidden],#exchange-vault[hidden]{display:none!important}.dashboard-menu button{cursor:pointer}.dashboard-menu button.active{background:linear-gradient(110deg,#22c9b8,#4279f6);color:#061322;border-color:transparent}.dashboard-menu button[aria-current="page"]{font-weight:900}
