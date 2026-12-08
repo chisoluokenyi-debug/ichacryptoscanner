@@ -29,10 +29,10 @@
 <section class="panel customer-panel" id="customer-dashboard" hidden>
 <div class="section-head"><div><p class="eyebrow">ACCOUNT</p><h3>Your dashboard</h3></div><span class="muted" id="customer-dashboard-email"></span></div>
 <p class="notice" id="customer-dashboard-status">You are signed in.</p>
-<nav class="customer-dashboard-menu" aria-label="Dashboard menu" style="display:flex;flex-wrap:wrap;gap:10px;margin:14px 0">
-<a class="button" href="#scanner">Scanner</a><a class="button secondary" href="#opportunities">Market opportunities</a><a class="button secondary" href="#risk-notice">Risk information</a>
-<button id="customer-logout" class="secondary" type="button">Logout</button>
-</nav>
+<details class="customer-dashboard-menu" open style="margin:14px 0;border:1px solid var(--line,#29445b);border-radius:12px;padding:12px"><summary style="cursor:pointer;font-weight:700;padding:6px">☰ OPEN DASHBOARD MENU</summary>
+<nav aria-label="Dashboard menu" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:9px;margin-top:14px">
+<a class="button" href="#scanner">Scanner controls</a><a class="button secondary" href="#summary">Market summary</a><a class="button secondary" href="#opportunities">Opportunities &amp; results</a><a class="button secondary" href="#paper-trading">Paper trading</a><a class="button secondary" href="#paper-total-summary">Profit &amp; loss</a><a class="button secondary" href="#paper-history">Trade history</a><a class="button secondary" href="#risk-notice">Risk information</a>
+</nav><button id="customer-logout" class="secondary" type="button" style="margin-top:12px">Logout</button></details>
 </section>
 <section class="panel controls" id="scanner"><div class="field"><label>OPTIONAL SINGLE COIN</label><input id="symbol" value="BTCUSDT" maxlength="15"></div><div class="field"><label>TRADE SIZE (USDT)</label><input id="budget" type="number" min="10" max="100000" value="100"></div><div class="field"><label>FEE PER SIDE (%)</label><input id="fee" type="number" min="0" max="2" step="0.01" value="0.10"></div><button id="scan" type="button">Scan 60 configured pairs</button><button id="scan-one" type="button" class="secondary">Scan this coin</button></section>
 <section class="summary" id="summary"><div class="panel"><small>EXCHANGES ONLINE</small><strong id="online">—</strong></div><div class="panel"><small>POSITIVE ESTIMATES AFTER FEES</small><strong id="count">—</strong></div><div class="panel"><small>LAST SCAN</small><strong id="last">Not scanned</strong></div></section>
