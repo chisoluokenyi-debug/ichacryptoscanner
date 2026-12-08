@@ -278,9 +278,12 @@
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || "Account creation failed. Please try again.");
         accountCreated = true;
-        const data = await authRequest("token?grant_type=password", { [id.kind]: id.value, password });
-        if (!saveSession(data, id.value)) throw new Error("Automatic sign-in did not return a session.");
-        status("Account created successfully. No OTP required. You are now signed in.");
+        if (result.session && saveSession(result.session, id.value)) {
+          status("Account created successfully. You are now signed in.");
+        } else {
+          setAccountMode("login");
+          status("Your account was created. Please sign in with the email/phone and password you just registered.");
+        }
       } catch (error) {
         status(accountCreated
           ? "Your account was created, but sign-in did not complete: " + (error?.message || "Please switch to Sign in and try again.")
