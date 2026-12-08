@@ -541,7 +541,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     }
     routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
     const best=routes[0];
-    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $1.25 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
+    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $0.05 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
     const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
     paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
     paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -584,7 +584,7 @@ async function executeAutoPaperBTC(markets) {
   }
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
-  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $1.25 paper net threshold after fees and slippage reserve.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE};
+  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $0.05 paper net threshold after fees and slippage reserve.",minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE};
   const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
@@ -624,7 +624,7 @@ async function runAutomaticCycle() {
     // The execution routine independently checks depth, fees, slippage and risk.
     const outcome=await executeAutoPaperBTC(markets);
     paperAuto.lastError=outcome.skipped||null;
-    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until next UTC day.";
+    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until the next Nigeria day (WAT).";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
   finally{
