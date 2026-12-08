@@ -204,10 +204,10 @@ const PAPER_MAX_SPREAD_PCT = 0.10;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
 const PAPER_MAX_AUTO_TRADE_USDT = 1;
-const PAPER_MAX_DAILY_AUTO_TRADES = 5;
+const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v2";
+const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v3";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -456,9 +456,9 @@ function paperRiskStatus() {
     paperExecutionMinNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,
     maxPaperSpreadPct:PAPER_MAX_SPREAD_PCT,maxBtcMovePctBetweenScans:PAPER_MAX_BTC_MOVE_PCT,
     slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
-    maxDailyAutoTrades:PAPER_MAX_DAILY_AUTO_TRADES,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
+    maxDailyAutoTrades:null,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
     maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,accountRiskStopped:!!paperAccount?.accountRisk?.stopped,
-    riskStopMethod:"$1 daily loss stop, 5% account drawdown lock, $1 max trade, five trades per WAT day, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
+    riskStopMethod:"$1 daily loss stop, 5% account drawdown lock, $1 max trade, no daily trade-count cap; owner can stop automatic mode manually, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
 }
 function paperSnapshot() {
   if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
@@ -600,7 +600,7 @@ async function executeAutoPaperBTC(markets) {
   const today=paperLocalDayKey();
   const trades=Array.isArray(paperAccount.trades)?paperAccount.trades:[];
   const todaysTrades=trades.filter(t=>t.automatic&&t.at&&paperLocalDayKey(new Date(t.at))===today);
-  if(todaysTrades.length>=PAPER_MAX_DAILY_AUTO_TRADES)return {skipped:"Daily automatic trade limit reached ("+PAPER_MAX_DAILY_AUTO_TRADES+")."};
+  if(Number.isFinite(PAPER_MAX_DAILY_AUTO_TRADES)&&todaysTrades.length>=PAPER_MAX_DAILY_AUTO_TRADES)return {skipped:"Daily automatic trade limit reached ("+PAPER_MAX_DAILY_AUTO_TRADES+")."};
   const recentLosses=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
   if(recentLosses.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recentLosses.every(t=>Number(t.netPnl)<0)){
     paperAuto.enabled=false;
