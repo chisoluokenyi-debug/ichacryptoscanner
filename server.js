@@ -728,7 +728,7 @@ app.post("/api/customer/login", async (req,res) => {
   recent.push(now); loginAttempts.set(ip,recent);
   const email=typeof req.body?.email==="string"?req.body.email.trim().toLowerCase():"";
   const password=typeof req.body?.password==="string"?req.body.password:"";
-  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!password||password.length>128)
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!password||password.length>128)
     return res.status(400).json({error:"Enter your registered email and password."});
   const base=(process.env.SUPABASE_URL||"").replace(/\\/+$/,"");
   const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
