@@ -45,6 +45,7 @@
       }
       if(!r.ok||!d.user?.email){showSignedOut("Your saved session expired. Please sign in again.");return;}
       showSignedIn(d.user.email);
+      window.dispatchEvent(new CustomEvent("icha:session-ready",{detail:{email:d.user.email}}));
     }catch(_){if(status)status.textContent="Could not verify your saved login. Check your connection.";}
   }
   if(form&&status&&button)form.addEventListener("submit",async event=>{
@@ -61,6 +62,7 @@
       localStorage.setItem("icha_customer_access_token",result.session.access_token);
       if(result.session.refresh_token)localStorage.setItem("icha_customer_refresh_token",result.session.refresh_token);
       form.reset();showSignedIn(result.session.user?.email||email);
+      window.dispatchEvent(new CustomEvent("icha:session-ready",{detail:{email:result.session.user?.email||email}}));
       dashboard?.scrollIntoView({behavior:"smooth",block:"center"});
     }catch(error){status.textContent=error.message||"Login failed. Please try again.";}
     finally{button.disabled=false;button.textContent="Login";}
