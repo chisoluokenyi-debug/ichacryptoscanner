@@ -1,29 +1,53 @@
 (() => {
   "use strict";
-  const form=document.getElementById("email-login-form");
-  const status=document.getElementById("email-login-status");
-  const button=document.getElementById("email-login-submit");
-  if(!form||!status||!button)return;
-  form.addEventListener("submit",async event=>{
+  const $=id=>document.getElementById(id);
+  const form=$("email-login-form"),status=$("email-login-status"),button=$("email-login-submit");
+  const dashboard=$("customer-dashboard"),emailLabel=$("customer-dashboard-email");
+  const register=$("email-register-panel"),login=$("email-login-panel");
+  function showSignedIn(email){
+    if(emailLabel)emailLabel.textContent=email||"Signed in";
+    if(register)register.hidden=true;
+    if(login)login.hidden=true;
+    if(dashboard)dashboard.hidden=false;
+    const state=$("customer-dashboard-status");
+    if(state)state.textContent="Your account is signed in. Choose an item from the dashboard menu.";
+  }
+  function showSignedOut(message){
+    localStorage.removeItem("icha_customer_access_token");
+    localStorage.removeItem("icha_customer_refresh_token");
+    if(dashboard)dashboard.hidden=true;
+    if(register)register.hidden=false;
+    if(login)login.hidden=false;
+    if(status&&message)status.textContent=message;
+  }
+  async function verifySavedSession(){
+    const token=localStorage.getItem("icha_customer_access_token");
+    if(!token)return;
+    try{
+      const r=await fetch("/api/customer/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.user?.email){showSignedOut("Your saved session expired. Please sign in again.");return;}
+      showSignedIn(d.user.email);
+    }catch(_){if(status)status.textContent="Could not verify your saved login. Check your connection.";}
+  }
+  if(form&&status&&button)form.addEventListener("submit",async event=>{
     event.preventDefault();
-    const email=document.getElementById("login-email").value.trim().toLowerCase();
-    const password=document.getElementById("login-password").value;
+    const email=$("login-email").value.trim().toLowerCase(),password=$("login-password").value;
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){status.textContent="Enter a valid email address.";return;}
     if(!password){status.textContent="Enter your password.";return;}
     button.disabled=true;button.textContent="Signing in…";status.textContent="Checking your account…";
     try{
-      const response=await fetch("/api/customer/login",{
-        method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},
-        body:JSON.stringify({email,password}),cache:"no-store"
-      });
+      const response=await fetch("/api/customer/login",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/json"},body:JSON.stringify({email,password}),cache:"no-store"});
       const result=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(result.error||"Login failed. Please try again.");
       if(!result.session?.access_token)throw new Error("Login succeeded but no session was returned. Please try again.");
       localStorage.setItem("icha_customer_access_token",result.session.access_token);
       if(result.session.refresh_token)localStorage.setItem("icha_customer_refresh_token",result.session.refresh_token);
-      status.textContent="Login successful. You are signed in.";
-      form.reset();
+      form.reset();showSignedIn(result.session.user?.email||email);
+      dashboard?.scrollIntoView({behavior:"smooth",block:"center"});
     }catch(error){status.textContent=error.message||"Login failed. Please try again.";}
     finally{button.disabled=false;button.textContent="Login";}
   });
+  $("customer-logout")?.addEventListener("click",()=>showSignedOut("You have been logged out."));
+  verifySavedSession();
 })();
