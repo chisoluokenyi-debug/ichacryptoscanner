@@ -242,7 +242,8 @@
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
       try {
-        const data = await authRequest("signup", { [id.kind]: id.value, password, data: { full_name: fullName, name: fullName } });
+        const redirectTo = window.location.origin + window.location.pathname;
+        const data = await authRequest("signup?redirect_to=" + encodeURIComponent(redirectTo), { [id.kind]: id.value, password, data: { full_name: fullName, name: fullName } });
         if (saveSession(data, id.value)) {
           status("Account created successfully. You are now signed in.");
         } else if (data.user?.identities?.length === 0) {
@@ -250,9 +251,9 @@
         } else {
           if (id.kind === "phone") {
             $("cust-phone-verify").hidden = false;
-            status("SMS code requested for " + id.value + ". Enter the 6-digit code below. SMS provider setup is required in Supabase.");
+            status("SMS verification code requested for " + id.value + ". Enter the code below to activate your account. If no SMS arrives, the Supabase SMS provider must be configured.");
           } else {
-            status("Registration received. Check " + id.value + " for the confirmation email, confirm it, then sign in. Your customer profile is created automatically.");
+            status("Registration request accepted for " + id.value + ". Check your Gmail inbox and spam folder for the confirmation link. Open it to activate your account, then sign in with this Gmail address and the password you created here.");
           }
         }
       } catch (error) {
@@ -286,7 +287,7 @@
       resetButton.textContent = "Sending reset email…";
       try {
         await authRequest("recover?redirect_to=" + encodeURIComponent(window.location.origin + window.location.pathname), { email });
-        status("If an account exists for " + email + ", Supabase has sent a password reset email. Check your inbox and spam folder.");
+        status("If an account exists for " + email + ", a password reset link has been sent. Check your Gmail inbox and spam folder.");
       } catch (error) {
         status(error.message);
       } finally {
