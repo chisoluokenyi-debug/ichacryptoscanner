@@ -207,7 +207,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 1;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v3";
+const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v4";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -344,7 +344,7 @@ async function persistPaperAccount() {
     const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
       method:"POST",
       headers:supabaseHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),
-      body:JSON.stringify({id:"primary",state:{account:paperAccount,auto:{enabled:!!paperAuto?.enabled}},updated_at:new Date().toISOString()})
+      body:JSON.stringify({id:"primary",state:{account:paperAccount,auto:{enabled:!!paperAuto?.enabled,autoStartBlocked:!!paperAuto?.autoStartBlocked}},updated_at:new Date().toISOString()})
     });
     if (!response.ok) {
       const detail = (await response.text()).slice(0,500);
@@ -386,6 +386,7 @@ async function restorePaperAccount() {
       paperLedgerLastSavedAt = rows[0].updated_at || null;
       const savedAuto = rows[0].state?.auto;
       paperAuto.enabled = savedAuto?.enabled === true;
+      paperAuto.autoStartBlocked = savedAuto?.autoStartBlocked === true;
       paperAuto.lastBtcMidByExchange = {};
       console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase."+(paperAuto.enabled?" Automatic paper scanning will resume after fresh market checks.":""));
       if (paperAuto.enabled) setTimeout(() => runAutomaticCycle(), 0);
@@ -567,7 +568,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netPercent:pnl/bought.quote*100};
     paperAccount.trades.unshift(trade);paperAccount.feePercentPerSide=fee;
     const afterRisk=updatePaperRisk(markets);
-    if(!afterRisk.ok)paperAuto.enabled=false;
+    if(!afterRisk.ok){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}
     const saved=await persistPaperAccount();
     if(!saved.ok){paperAccount=beforeTrade;return res.status(503).json({error:"Simulated trade was rolled back because Supabase did not confirm saving it.",details:saved.error});}
     res.set("Cache-Control","no-store").json({trade,account:paperSnapshot(),risk:paperRiskStatus(),ledger:paperLedgerStatus(),warning:"Simulation only. Assumes immediate fills at sampled depth; real orders can slip, partially fill or fail.",routesTested:routes.length});
@@ -577,13 +578,13 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
 
 
 const AUTO_SCAN_INTERVAL_MS = 5 * 60 * 1000;
-let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, scannedPairs:0, scanErrors:0, opportunities:[], lastBtcMidByExchange:{} };
+let paperAuto = { enabled:false, autoStartBlocked:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, scannedPairs:0, scanErrors:0, opportunities:[], lastBtcMidByExchange:{} };
 async function executeAutoPaperBTC(markets) {
   if(!paperAccount)return {skipped:"Paper account is not initialized."};
   if(!paperLedgerReady)return {skipped:"Safety lock: durable ledger unavailable; no paper trade allowed."};
   if(!Array.isArray(markets)||markets.length<2)return {skipped:"Safety lock: fewer than two fresh exchange books."};
   const risk=updatePaperRisk(markets);
-  if(!risk.ok){if(risk.stopped)paperAuto.enabled=false;return {skipped:risk.reason||"Fresh market risk check unavailable."};}
+  if(!risk.ok){if(risk.stopped){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}return {skipped:risk.reason||"Fresh market risk check unavailable."};}
   const active=paperAccount.activeExchanges||[];
   const byName=new Map(markets.map(m=>[m.exchange,m]));
   if(active.some(name=>!byName.has(name)))return {skipped:"Safety lock: required exchange quote missing."};
@@ -604,6 +605,7 @@ async function executeAutoPaperBTC(markets) {
   const recentLosses=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
   if(recentLosses.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recentLosses.every(t=>Number(t.netPnl)<0)){
     paperAuto.enabled=false;
+    paperAuto.autoStartBlocked=true;
     return {skipped:"Safety lock: two consecutive automatic losses; paused for review."};
   }
   const fee=Number(paperAccount.feePercentPerSide);
@@ -647,7 +649,7 @@ async function executeAutoPaperBTC(markets) {
   const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.netAfterReserve,netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
   paperAccount.trades.unshift(trade);paperAuto.lastTrade=trade;
   const afterRisk=updatePaperRisk(markets);
-  if(!afterRisk.ok)paperAuto.enabled=false;
+  if(!afterRisk.ok){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}
   const saved=await persistPaperAccount();
   if(!saved.ok){paperAccount=beforeTrade;paperAuto.lastTrade=null;paperAuto.enabled=false;return {skipped:"Trade rolled back because Supabase did not confirm saving: "+saved.error};}
   return {trade,risk:paperRiskStatus(),ledger:paperLedgerStatus()};
@@ -667,7 +669,7 @@ async function runAutomaticCycle() {
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     const risk=updatePaperRisk(markets);
-    if(!risk.ok){if(risk.stopped)paperAuto.enabled=false;paperAuto.lastError="All-coin scan completed; BTC execution paused: "+(risk.reason||"Fresh market risk check unavailable.");return;}
+    if(!risk.ok){if(risk.stopped){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}paperAuto.lastError="All-coin scan completed; BTC execution paused: "+(risk.reason||"Fresh market risk check unavailable.");return;}
     const spreads=markets.map(m=>({exchange:m.exchange,spread:marketSpreadPct(m),mid:(m.bid+m.ask)/2}));
     const wide=spreads.find(x=>!Number.isFinite(x.spread)||x.spread>PAPER_MAX_SPREAD_PCT);
     if(wide){paperAuto.lastError="Safety pause: "+wide.exchange+" BTC spread exceeds "+PAPER_MAX_SPREAD_PCT+"%.";return;}
@@ -680,7 +682,7 @@ async function runAutomaticCycle() {
     // The execution routine independently checks depth, fees, slippage and risk.
     const outcome=await executeAutoPaperBTC(markets);
     paperAuto.lastError=outcome.skipped||null;
-    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until the next Nigeria day (WAT).";
+    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $1 mark-to-market paper loss stop reached; paused until the next Nigeria day (WAT).";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
   finally{
@@ -692,7 +694,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Bootstrap a persistent virtual account automatically; no owner key or manual reset is needed.
 async function ensureAutomaticPaperAccount() {
-  if (!paperLedgerReady || paperAuto.running || paperExecutionBusy) return;
+  if (!paperLedgerReady || paperAuto.running || paperExecutionBusy || paperAuto.autoStartBlocked) return;
   try {
     if (!paperAccount) {
       const capital = PAPER_MIN_START_CAPITAL_USDT;
@@ -707,7 +709,7 @@ async function ensureAutomaticPaperAccount() {
       if (!saved.ok) throw new Error(saved.error || "Could not save the initial paper account.");
       console.log("Automatically initialized $50 virtual paper account.");
     }
-    if (!paperAuto.enabled) {
+    if (!paperAuto.enabled && !paperAuto.autoStartBlocked) {
       paperAuto.enabled = true;
       paperAuto.lastError = null;
       const saved = await persistPaperAccount();
@@ -725,7 +727,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution remains BTCUSDT only; $1 maximum trade, $1 daily loss stop, 5% account drawdown lock, five trades per WAT day, pause after two consecutive losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% spread, and no trade unless order-book and Supabase checks pass."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $1 maximum notional per trade, $1 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
@@ -740,7 +742,7 @@ app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   if(!risk.ok)return res.status(409).json({error:risk.reason||"Cannot start until a fresh risk check succeeds.",details:errors,risk:paperRiskStatus()});
   const saved=await persistPaperAccount();
   if(!saved.ok) return res.status(503).json({error:"Automatic paper mode was not started because Supabase did not confirm saving the paper account.",details:saved.error,ledger:paperLedgerStatus()});
-  paperAuto.enabled=true;paperAuto.lastError=null;
+  paperAuto.enabled=true;paperAuto.autoStartBlocked=false;paperAuto.lastError=null;
   const autoSaved=await persistPaperAccount();
   if(!autoSaved.ok){paperAuto.enabled=false;return res.status(503).json({error:"Automatic mode was not enabled because its restart state could not be saved.",details:autoSaved.error});}
   runAutomaticCycle();
@@ -748,6 +750,7 @@ app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
 });
 app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
   paperAuto.enabled=false;
+  paperAuto.autoStartBlocked=true;
   const saved=paperAccount?await persistPaperAccount():{ok:true};
   res.set("Cache-Control","no-store").json({ok:saved.ok,...paperAuto,ledger:paperLedgerStatus(),error:saved.ok?null:saved.error});
 });
