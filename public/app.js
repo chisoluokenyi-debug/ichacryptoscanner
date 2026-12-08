@@ -12,6 +12,19 @@
   const minimumNet = () => 1;
   const qualifies = o => Number(o.net) >= minimumNet();
   let busy = false;
+  function renderPnlPlaceholder(mode,message) {
+    const daily=$("paper-daily-summary"), totals=$("paper-total-summary"), status=$("paper-pnl-status");
+    const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
+    const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
+    const dailyValues=mode==="locked"?Array(6).fill("Locked"):["$0.0000","$0.0000","$0.0000","Not started","0","$0.0000"];
+    const totalValues=mode==="locked"?Array(5).fill("Locked"):["$0.0000","$0.0000","$0.0000","Not started","Not started"];
+    for(const [grid,labels,values] of [[daily,dailyLabels,dailyValues],[totals,totalLabels,totalValues]]) {
+      if(!grid)continue;
+      grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
+      [...grid.children].forEach((card,i)=>{card.querySelector("small").textContent=labels[i];card.querySelector("strong").textContent=values[i];});
+    }
+    if(status)status.textContent=message||"";
+  }
 
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
   function showError(message) {
@@ -77,7 +90,7 @@
     const paperState=async()=>{
       const box=$("paper-state"),history=$("paper-history"),daily=$("paper-daily-summary");
       const r=await fetch("/api/paper/state",{cache:"no-store",headers:adminHeaders()});const d=await r.json();
-      if(!r.ok){box.textContent=d.error||"Enter the owner control key to view private paper status.";return;}
+      if(!r.ok){box.textContent=d.error||"Enter the owner control key to view private paper status.";renderPnlPlaceholder("locked","Enter the owner control key above to unlock the latest paper P&L.");return;}
       const today=localDayKey(new Date());
       const todays=(d.trades||[]).filter(t=>t.at && localDayKey(new Date(t.at))===today);
       const wins=todays.reduce((s,t)=>s+Math.max(0,Number(t.netPnl)||0),0);
@@ -98,9 +111,10 @@
         const labels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
         [...daily.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=vals[i];if(i===2&&hasClosedTrades)el.querySelector("strong").className=net>0?"positive":net<0?"negative":"";if(i===3&&d.dailyMarkToMarketPnl!==null)el.querySelector("strong").className=Number(d.dailyMarkToMarketPnl)>0?"positive":Number(d.dailyMarkToMarketPnl)<0?"negative":"";});
       }
-      if(!d.initialized){const p=d.persistence||{};box.textContent=d.message+" · Supabase ledger: "+(p.connected?"connected":p.configured?"configured but not verified":"not configured")+(p.error?" · "+p.error:"");history.textContent="";return;}
+      if(!d.initialized){const p=d.persistence||{};box.textContent=d.message+" · Supabase ledger: "+(p.connected?"connected":p.configured?"configured but not verified":"not configured")+(p.error?" · "+p.error:"");history.textContent="";renderPnlPlaceholder("not-started",d.message+" Start a paper account from the menu to begin recording simulated profit and loss.");return;}
       const ledger=d.persistence||{};
       box.textContent="Virtual balances — "+Object.keys(d.cash).map(k=>k+": "+money(d.cash[k])+" USDT / "+Number(d.coin[k]||0).toFixed(8)+" BTC").join(" · ")+" · All-time realized P&L: "+money(d.realizedPnl)+" · Daily mark-to-market: "+(d.dailyMarkToMarketPnl===null?"waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE "+money(d.dailyMarkToMarketPnl):money(d.dailyMarkToMarketPnl)))+" · $2 stop: "+(d.dailyLossStopActive?"ACTIVE":d.dailyRiskUpdatedAt?"not triggered":"not initialized")+". "+d.note+" · Supabase: "+(ledger.connected?"saved":"NOT CONFIRMED")+(ledger.lastSavedAt?" · Last save "+new Date(ledger.lastSavedAt).toLocaleString():"")+(ledger.error?" · "+ledger.error:"");
+      const pnlStatus=$("paper-pnl-status");if(pnlStatus)pnlStatus.textContent="Updated "+new Date().toLocaleTimeString()+" · Refreshes every 15 seconds · Paper simulation only.";
       history.innerHTML=(d.trades||[]).slice(0,8).map(()=>'<div class="paper-trade"><span></span><b></b><strong></strong></div>').join("");
       [...history.children].forEach((el,i)=>{const t=d.trades[i];el.children[0].textContent=new Date(t.at).toLocaleString();el.children[1].textContent=Number(t.quantity).toFixed(8)+" BTC · "+t.buy+" → "+t.sell+(t.automatic?" · AUTO":"");el.children[2].textContent=money(t.netPnl);el.children[2].className=t.netPnl>=0?"positive":"negative";});
     };
@@ -109,6 +123,7 @@
 
     $("paper-auto-start")?.addEventListener("click",async()=>{const b=$("paper-auto-start");b.disabled=true;b.textContent="Starting…";try{const r=await fetch("/api/paper/auto/start",{method:"POST",headers:adminHeaders(),body:JSON.stringify({initialCapital:$("paper-capital")?.value||"50"})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Could not start automatic mode.");await paperState();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}finally{b.disabled=false;b.textContent="Start 24-hour auto paper mode";}});
     $("paper-auto-stop")?.addEventListener("click",async()=>{try{const r=await fetch("/api/paper/auto/stop",{method:"POST",headers:adminHeaders()});await r.json();await paperAutoState();}catch(e){$("paper-auto-status").textContent=e.message;}});
+    $("paper-admin-key")?.addEventListener("change",()=>{paperState().catch(()=>{});paperAutoState();});
     paperState().catch(()=>{});paperAutoState();setInterval(()=>{paperState().catch(()=>{});paperAutoState();},15000);
 
     setStatus("Scanner ready. Minimum target: $1.00 estimated net profit after both trading fees. Results are estimates, not guaranteed profits.");
