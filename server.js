@@ -558,7 +558,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     }
     routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
     const best=routes[0];
-    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $0.05 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
+    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $0.10 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
     const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
     paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
     paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -667,6 +667,8 @@ async function runAutomaticCycle() {
     paperAuto.scannedPairs=results.length;
     paperAuto.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
+    // A manual stop during the all-coin scan must prevent all later execution work.
+    if(!paperAuto.enabled||paperAuto.autoStartBlocked){paperAuto.lastError="Current scan finished; owner stop is active. No paper trade was executed.";return;}
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     const risk=updatePaperRisk(markets);
     if(!risk.ok){if(risk.stopped){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}paperAuto.lastError="All-coin scan completed; BTC execution paused: "+(risk.reason||"Fresh market risk check unavailable.");return;}
@@ -678,11 +680,13 @@ async function runAutomaticCycle() {
     paperAuto.lastBtcMidByExchange=Object.fromEntries(spreads.map(x=>[x.exchange,x.mid]));
     if(!Object.keys(previous).length){paperAuto.lastError="Safety check: collecting first BTC price baseline; no trade this cycle.";return;}
     if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_BTC_MOVE_PCT+"% since the previous scan.";return;}
+    // Re-check immediately before execution in case the owner pressed Stop during quote refresh.
+    if(!paperAuto.enabled||paperAuto.autoStartBlocked){paperAuto.lastError="Owner stop is active. No paper trade was executed.";return;}
     // Do not apply the public scanner's fixed $1 threshold to a $5 paper order.
     // The execution routine independently checks depth, fees, slippage and risk.
     const outcome=await executeAutoPaperBTC(markets);
     paperAuto.lastError=outcome.skipped||null;
-    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $1 mark-to-market paper loss stop reached; paused until the next Nigeria day (WAT).";
+    if(!paperAuto.enabled&&paperAccount.dailyRisk?.stopped)paperAuto.lastError="Daily $2 mark-to-market paper loss stop reached; paused until the next Nigeria day (WAT).";
     if(errors.length)console.warn("Paper risk quotes:",errors.join(" | "));
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
   finally{
