@@ -110,6 +110,7 @@
     [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
     setStatus(data.notice+ " Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" opportunity/opportunities meet the target. "+(data.errors||[]).join("; "));
   }
+  window.addEventListener("icha:session-ready",()=>{customerPnlState();});
   function init(){
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
