@@ -4,7 +4,9 @@
   const SUPABASE_KEY = "sb_publishable_qL7p8hc6fEEfNbCLO2AQ_ygo9juW-";
   const $ = id => document.getElementById(id);
   const tokenKey = "icha_customer_access_token";
+  const refreshKey = "icha_customer_refresh_token";
   let token = null;
+  let refreshToken = null;
   const status = message => { const el = $("cust-status"); if (el) el.textContent = message; };
 
   async function authRequest(path, body) {
@@ -24,7 +26,18 @@
     return data;
   }
 
-  async function api(path, options = {}) {
+  async function refreshSession() {
+    if (!refreshToken) return false;
+    const data = await authRequest("token?grant_type=refresh_token", { refresh_token: refreshToken });
+    if (!data.access_token) return false;
+    token = data.access_token;
+    refreshToken = data.refresh_token || refreshToken;
+    localStorage.setItem(tokenKey, token);
+    localStorage.setItem(refreshKey, refreshToken);
+    return true;
+  }
+
+  async function api(path, options = {}, retried = false) {
     const response = await fetch(path, {
       ...options,
       headers: {
@@ -35,6 +48,9 @@
       cache: "no-store"
     });
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401 && !retried && await refreshSession()) {
+      return api(path, options, true);
+    }
     if (!response.ok) throw new Error(data.error || "Request failed. Please try again.");
     return data;
   }
@@ -60,7 +76,9 @@
   function saveSession(data, fallbackEmail) {
     token = data.access_token;
     if (!token) return false;
+    refreshToken = data.refresh_token || refreshToken;
     localStorage.setItem(tokenKey, token);
+    if (refreshToken) localStorage.setItem(refreshKey, refreshToken);
     showSignedIn(data.user?.email || fallbackEmail);
     return true;
   }
@@ -90,6 +108,7 @@
   async function finishGoogleSignIn() {
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const accessToken = hash.get("access_token");
+    const callbackRefreshToken = hash.get("refresh_token");
     const errorDescription = hash.get("error_description") || hash.get("error");
     if (errorDescription) {
       status("Google sign-in failed: " + decodeURIComponent(errorDescription.replace(/\+/g, " ")));
@@ -105,7 +124,7 @@
       });
       const user = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(user.message || user.msg || "Could not verify the Google account.");
-      saveSession({ access_token: accessToken }, user.email || user.user_metadata?.email || "Google account");
+      saveSession({ access_token: accessToken, refresh_token: callbackRefreshToken }, user.email || user.user_metadata?.email || "Google account");
       status("Google account connected. You are signed in.");
     } catch (error) {
       status("Google sign-in failed: " + error.message);
@@ -126,6 +145,9 @@
     const verifyButton = $("cust-verify");
     const googleButton = $("cust-google");
     const modeToggle = $("cust-mode-toggle");
+    const updatePasswordButton = $("cust-update-password");
+    const recoveryHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    let recoveryMode = recoveryHash.get("type") === "recovery";
     let accountMode = "signup";
     function setAccountMode(mode) {
       accountMode = mode;
@@ -149,11 +171,56 @@
     }
     modeToggle?.addEventListener("click", () => setAccountMode(accountMode === "signup" ? "login" : "signup"));
     setAccountMode("signup");
+    if (recoveryMode) {
+      $("cust-form-title").textContent = "Set a new password";
+      $("cust-form-description").textContent = "Choose a new password for your account.";
+      $("cust-full-name").hidden = true;
+      $("cust-name-label").hidden = true;
+      $("cust-email").hidden = true;
+      $("cust-password").placeholder = "New password (minimum 8 characters)";
+      signupButton.textContent = "Update password";
+      loginButton.hidden = true;
+      resetButton.hidden = true;
+      googleButton.hidden = true;
+      modeToggle.hidden = true;
+      $("cust-mode-prompt").hidden = true;
+    }
     googleButton?.addEventListener("click", startGoogleSignIn);
     finishGoogleSignIn();
 
     signupForm?.addEventListener("submit", async event => {
       event.preventDefault();
+      if (recoveryMode) {
+        const newPassword = $("cust-password").value;
+        if (newPassword.length < 8) { status("Choose a password with at least 8 characters."); return; }
+        signupButton.disabled = true;
+        signupButton.textContent = "Updating password…";
+        try {
+          const response = await fetch(SUPABASE_URL + "/auth/v1/user", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: "Bearer " + token },
+            body: JSON.stringify({ password: newPassword }),
+            cache: "no-store"
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(result.message || result.msg || "Password update failed.");
+          recoveryMode = false;
+          token = null; refreshToken = null;
+          localStorage.removeItem(tokenKey); localStorage.removeItem(refreshKey);
+          $("cust-email").hidden = false;
+          googleButton.hidden = false;
+          modeToggle.hidden = false;
+          $("cust-mode-prompt").hidden = false;
+          setAccountMode("login");
+          status("Password updated successfully. Sign in with your new password.");
+        } catch (error) {
+          status("Password update failed: " + error.message);
+        } finally {
+          signupButton.disabled = false;
+          signupButton.textContent = recoveryMode ? "Update password" : "Create account";
+        }
+        return;
+      }
       let id;
       try { id = getIdentifier(); } catch (error) { status(error.message); return; }
       const password = $("cust-password").value;
@@ -210,7 +277,7 @@
       resetButton.disabled = true;
       resetButton.textContent = "Sending reset email…";
       try {
-        await authRequest("recover", { email });
+        await authRequest("recover?redirect_to=" + encodeURIComponent(window.location.origin + window.location.pathname), { email });
         status("If an account exists for " + email + ", Supabase has sent a password reset email. Check your inbox and spam folder.");
       } catch (error) {
         status(error.message);
@@ -241,8 +308,9 @@
     });
 
     $("cust-logout")?.addEventListener("click", () => {
-      token = null;
+      token = null; refreshToken = null;
       localStorage.removeItem(tokenKey);
+      localStorage.removeItem(refreshKey);
       $("exchange-vault").hidden = true;
       status("Signed out.");
     });
@@ -280,12 +348,13 @@
     });
 
     token = localStorage.getItem(tokenKey);
+    refreshToken = localStorage.getItem(refreshKey);
     if (token) {
       api("/api/customer/exchanges")
         .then(() => showSignedIn("your account"))
         .catch(() => {
-          token = null;
-          localStorage.removeItem(tokenKey);
+          token = null; refreshToken = null;
+          localStorage.removeItem(tokenKey); localStorage.removeItem(refreshKey);
           status("Session expired. Please sign in again.");
         });
     }
