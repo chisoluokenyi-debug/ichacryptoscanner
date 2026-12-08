@@ -1071,8 +1071,25 @@ async function customerPaperRunCycle() {
             if(outcome.stopped){row.scanner_enabled=false;row.scanner_stopped=true;}
           }
         } catch(e){state.lastError=e.message||"Fresh BTC market data unavailable; cycle skipped.";}
+        // Re-check the global emergency stop immediately before persisting. The
+        // owner stop can arrive while market scans or Supabase requests are awaiting.
+        if(paperAuto.autoStartBlocked){
+          row.scanner_enabled=false;row.scanner_stopped=true;
+          state.globalEmergencyStop=true;
+          state.lastError="Owner global emergency stop activated; customer scanner disabled.";
+          state.stoppedAt=state.stoppedAt||new Date().toISOString();
+        }
         row.account=account;row.scanner_state=state;
-        await customerPaperSave(uid,row);
+        const savedRow=await customerPaperSave(uid,row);
+        // If the emergency stop raced with the upsert, force a final stopped state.
+        if(paperAuto.autoStartBlocked && (savedRow.scanner_enabled || savedRow.scanner_stopped!==true)){
+          await customerPaperSave(uid,{
+            ...savedRow,scanner_enabled:false,scanner_stopped:true,
+            scanner_state:{...(savedRow.scanner_state||{}),globalEmergencyStop:true,
+              lastError:"Owner global emergency stop activated; customer scanner disabled.",
+              stoppedAt:new Date().toISOString()}
+          });
+        }
       } catch(e){console.warn("Customer paper cycle failed for one account:",e.message||e);}
       finally{customerPaperLocks.delete(uid);}
     }
