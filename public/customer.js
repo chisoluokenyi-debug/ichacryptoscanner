@@ -64,12 +64,24 @@
     return true;
   }
 
+  function getIdentifier() {
+    const value = $("cust-email").value.trim();
+    if (value.includes("@")) {
+      const email = value.toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a valid email address.");
+      return { kind: "email", value: email };
+    }
+    const phone = value.replace(/[\s()-]/g, "");
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) throw new Error("Enter a phone number with country code, e.g. +2348012345678.");
+    return { kind: "phone", value: phone };
+  }
+
   async function signIn() {
-    const email = $("cust-email").value.trim().toLowerCase();
+    const id = getIdentifier();
     const password = $("cust-password").value;
-    if (!email || !password) throw new Error("Enter your email address and password.");
-    const data = await authRequest("token?grant_type=password", { email, password });
-    if (!saveSession(data, email)) {
+    if (!password) throw new Error("Enter your password.");
+    const data = await authRequest("token?grant_type=password", { [id.kind]: id.value, password });
+    if (!saveSession(data, id.value)) {
       throw new Error("Sign-in did not return a session. Check your email for a confirmation link, then try again.");
     }
   }
@@ -78,14 +90,12 @@
     const signupButton = $("cust-signup");
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
+    const verifyButton = $("cust-verify");
 
     signupButton?.addEventListener("click", async () => {
-      const email = $("cust-email").value.trim().toLowerCase();
+      let id;
+      try { id = getIdentifier(); } catch (error) { status(error.message); return; }
       const password = $("cust-password").value;
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        status("Enter a valid email address.");
-        return;
-      }
       if (password.length < 8) {
         status("Choose a password with at least 8 characters.");
         return;
@@ -93,19 +103,24 @@
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
       try {
-        const data = await authRequest("signup", { email, password });
-        if (saveSession(data, email)) {
+        const data = await authRequest("signup", { [id.kind]: id.value, password });
+        if (saveSession(data, id.value)) {
           status("Account created successfully. You are now signed in.");
         } else if (data.user?.identities?.length === 0) {
           status("An account may already exist with this email. Please sign in or use password reset.");
         } else {
-          status("Registration received. Check " + email + " for the Supabase confirmation email, confirm it, then sign in. Your customer profile is created automatically.");
+          if (id.kind === "phone") {
+            $("cust-phone-verify").hidden = false;
+            status("SMS code requested for " + id.value + ". Enter the 6-digit code below. SMS provider setup is required in Supabase.");
+          } else {
+            status("Registration received. Check " + id.value + " for the confirmation email, confirm it, then sign in. Your customer profile is created automatically.");
+          }
         }
       } catch (error) {
         status(error.message);
       } finally {
         signupButton.disabled = false;
-        signupButton.textContent = "Create account";
+        signupButton.textContent = "Register with email or phone";
       }
     });
 
@@ -118,14 +133,14 @@
         status(error.message);
       } finally {
         loginButton.disabled = false;
-        loginButton.textContent = "Sign in";
+        loginButton.textContent = "Login with email or phone";
       }
     });
 
     resetButton?.addEventListener("click", async () => {
       const email = $("cust-email").value.trim().toLowerCase();
-      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
-        status("Enter your registered email address first.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        status("Password reset by email requires your registered email address.");
         return;
       }
       resetButton.disabled = true;
@@ -139,6 +154,26 @@
         resetButton.disabled = false;
         resetButton.textContent = "Forgot password?";
       }
+    });
+
+    verifyButton?.addEventListener("click", async () => {
+      let id;
+      try { id = getIdentifier(); } catch (error) { status(error.message); return; }
+      if (id.kind !== "phone") { status("Enter the phone number used during registration."); return; }
+      const otp = $("cust-otp").value.trim();
+      if (!/^\d{6}$/.test(otp)) { status("Enter the 6-digit SMS code."); return; }
+      verifyButton.disabled = true;
+      try {
+        const data = await authRequest("verify", { phone: id.value, token: otp, type: "sms" });
+        if (saveSession(data, id.value)) {
+          $("cust-phone-verify").hidden = true;
+          status("Phone verified. Your account is active.");
+        } else {
+          $("cust-phone-verify").hidden = true;
+          status("Phone verified. Sign in using your phone number and password.");
+        }
+      } catch (error) { status(error.message); }
+      finally { verifyButton.disabled = false; }
     });
 
     $("cust-logout")?.addEventListener("click", () => {
