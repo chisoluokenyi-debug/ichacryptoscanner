@@ -24,7 +24,7 @@
         status.textContent="Account created successfully. You are signed in.";
         window.dispatchEvent(new CustomEvent("icha:session-ready",{detail:{email:result.session.user?.email||email}}));
       }else{
-        status.textContent=result.message||"Account created successfully.";
+        status.textContent="Account created. Please sign in using your email and password.";
       }
       form.reset();
     }catch(error){status.textContent=error.message||"Registration failed. Please try again.";}
