@@ -34,7 +34,7 @@
   function ensureCustomerPaperControls(){
     const panel=$("paper-trading");if(!panel||$("customer-paper-controls"))return;
     const wrap=document.createElement("div");wrap.id="customer-paper-controls";wrap.style.cssText="display:grid;gap:12px;margin:14px 0";
-    wrap.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;min-width:150px">VIRTUAL STARTING BALANCE (USDT)<input id="customer-paper-capital" type="number" min="50" step="1" value="50" style="display:block;width:100%;padding:12px;margin-top:6px"></label><button id="customer-paper-start" type="button">Start paper scanner</button><button id="customer-paper-stop" type="button" class="secondary">Stop</button><button id="customer-paper-reset" type="button" class="secondary">Reset account</button></div><p id="customer-paper-state" class="notice" aria-live="polite">Sign in to create your separate virtual paper account. Minimum starting balance: $50 USDT.</p><div class="summary"><div class="panel"><small>SCANNER</small><strong id="customer-paper-running">—</strong></div><div class="panel"><small>COINS SCANNED</small><strong id="customer-paper-scanned">—</strong></div><div class="panel"><small>LAST CYCLE</small><strong id="customer-paper-last-scan">—</strong></div></div><div id="customer-paper-history" class="paper-history"><h4>Your trade history</h4><p class="notice">No personal paper trades yet.</p></div>';
+    wrap.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;min-width:150px">VIRTUAL STARTING BALANCE (USDT)<input id="customer-paper-capital" type="number" min="50" step="1" value="50" style="display:block;width:100%;padding:12px;margin-top:6px"></label><button id="customer-paper-start" type="button">Start paper scanner</button><button id="customer-paper-stop" type="button" class="secondary">Stop</button><button id="customer-paper-reset" type="button" class="secondary">Reset account</button></div><p id="customer-paper-state" class="notice" aria-live="polite">Sign in to create your separate virtual paper account. Minimum starting balance: $50 USDT.</p><div class="summary"><div class="panel"><small>SCANNER STATUS</small><strong id="customer-paper-running">OFF</strong></div><div class="panel"><small>SCAN CYCLES COMPLETED</small><strong id="customer-paper-scan-count">0</strong></div><div class="panel"><small>COINS SCANNED LAST CYCLE</small><strong id="customer-paper-scanned">—</strong></div><div class="panel"><small>LAST SCAN TIME</small><strong id="customer-paper-last-scan">—</strong></div></div><div id="customer-paper-history" class="paper-history"><h4>Your trade history</h4><p class="notice">No personal paper trades yet.</p></div>';
     const before=panel.querySelector(".sub");panel.insertBefore(wrap,before||panel.lastChild);
     $("customer-paper-start").addEventListener("click",()=>customerPaperAction("start"));
     $("customer-paper-stop").addEventListener("click",()=>customerPaperAction("stop"));
@@ -91,7 +91,8 @@
       }
       const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · Updated "+new Date().toLocaleTimeString()+" · Simulation only.";
       const state=$("customer-paper-state");if(state)state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+" · "+(d.scannerState?.lastError||"No current safety warnings.");
-      const running=$("customer-paper-running");if(running)running.textContent=d.scannerEnabled?"RUNNING":"STOPPED";
+      const running=$("customer-paper-running");if(running){running.textContent=d.scannerEnabled?"ON":"OFF";running.className=d.scannerEnabled?"positive":"negative";}
+      const cycles=$("customer-paper-scan-count");if(cycles)cycles.textContent=String(Number(d.scannerState?.scans)||0);
       const scanned=$("customer-paper-scanned");if(scanned)scanned.textContent=d.scannerState?.scannedPairs??"—";
       const last=$("customer-paper-last-scan");if(last)last.textContent=d.scannerState?.lastScanAt?new Date(d.scannerState.lastScanAt).toLocaleTimeString():"Waiting";
       if($("customer-paper-capital")&&d.initialCapital)$("customer-paper-capital").value=d.initialCapital;
@@ -159,6 +160,7 @@
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
     customerPnlState();
+    setInterval(()=>{if(customerToken())customerPnlState();},15000);
     setStatus("Scanner ready. Market estimates are read-only; customer paper accounts run separately in simulation only.");
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
