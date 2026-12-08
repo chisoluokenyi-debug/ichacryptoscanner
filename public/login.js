@@ -26,11 +26,23 @@
     if(status&&message)status.textContent=message;
   }
   async function verifySavedSession(){
-    const token=localStorage.getItem("icha_customer_access_token");
+    let token=localStorage.getItem("icha_customer_access_token");
     if(!token)return;
     try{
-      const r=await fetch("/api/customer/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
-      const d=await r.json().catch(()=>({}));
+      let r=await fetch("/api/customer/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
+      let d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.user?.email){
+        const refresh=localStorage.getItem("icha_customer_refresh_token");
+        if(!refresh){showSignedOut("Your saved session expired. Please sign in again.");return;}
+        const renewed=await fetch("/api/customer/refresh",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({refresh_token:refresh}),cache:"no-store"});
+        const next=await renewed.json().catch(()=>({}));
+        if(!renewed.ok||!next.session?.access_token){showSignedOut("Your saved session expired. Please sign in again.");return;}
+        token=next.session.access_token;
+        localStorage.setItem("icha_customer_access_token",token);
+        if(next.session.refresh_token)localStorage.setItem("icha_customer_refresh_token",next.session.refresh_token);
+        r=await fetch("/api/customer/me",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
+        d=await r.json().catch(()=>({}));
+      }
       if(!r.ok||!d.user?.email){showSignedOut("Your saved session expired. Please sign in again.");return;}
       showSignedIn(d.user.email);
     }catch(_){if(status)status.textContent="Could not verify your saved login. Check your connection.";}
