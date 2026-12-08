@@ -67,8 +67,8 @@
   }
 
   function showDashboardView(view) {
-    const views = ["summary", "scanner", "opportunities", "paper-trading", "exchange-vault"];
-    const titles = { summary: "Overview", scanner: "Market Scanner", opportunities: "Opportunities", "paper-trading": "Paper Trading", "exchange-vault": "Exchange Accounts" };
+    const views = ["summary", "scanner", "opportunities", "paper-trading", "exchange-vault", "risk-notice"];
+    const titles = { summary: "Overview", scanner: "Market Scanner", opportunities: "Opportunities", "paper-trading": "Paper Trading", "exchange-vault": "Exchange Accounts", "risk-notice": "Risk & Safety" };
     if (!views.includes(view)) view = "summary";
     for (const id of views) {
       const section = $(id);
