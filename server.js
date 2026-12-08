@@ -771,6 +771,10 @@ async function customerAuth(req,res,next) {
     req.customer={id:user.id,email:user.email}; next();
   } catch(error) { res.status(503).json({error:"Customer authentication temporarily unavailable."}); }
 }
+app.get("/api/customer/me", customerAuth, (req,res) => {
+  res.set("Cache-Control","no-store").json({ok:true,user:{id:req.customer.id,email:req.customer.email}});
+});
+
 async function vaultRequest(method,userId,exchangeId,encrypted) {
   const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
