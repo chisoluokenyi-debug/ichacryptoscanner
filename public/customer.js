@@ -88,6 +88,7 @@
 
   function initCustomerAccounts() {
     const signupButton = $("cust-signup");
+    const signupForm = $("cust-register-form");
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
     const verifyButton = $("cust-verify");
@@ -114,7 +115,8 @@
     modeToggle?.addEventListener("click", () => setAccountMode(accountMode === "signup" ? "login" : "signup"));
     setAccountMode("signup");
 
-    signupButton?.addEventListener("click", async () => {
+    signupForm?.addEventListener("submit", async event => {
+      event.preventDefault();
       let id;
       try { id = getIdentifier(); } catch (error) { status(error.message); return; }
       const password = $("cust-password").value;
@@ -250,6 +252,15 @@
         });
     }
   }
+
+  window.addEventListener("error", event => {
+    const message = event?.message || "A page script error occurred.";
+    status("Account form error: " + message);
+  });
+  window.addEventListener("unhandledrejection", event => {
+    const reason = event?.reason;
+    status("Account request error: " + (reason?.message || String(reason || "Please reload and try again.")));
+  });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initCustomerAccounts, { once: true });
