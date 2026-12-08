@@ -735,6 +735,28 @@ app.post("/api/customer/register", async (req,res) => {
 
 /* Email/password customer login. No OTP is used. */
 const loginAttempts = new Map();
+/* Refresh expired customer access tokens without asking customers to log in again. */
+app.post("/api/customer/refresh", async (req,res) => {
+  const refreshToken=typeof req.body?.refresh_token==="string"?req.body.refresh_token.trim():"";
+  if(!refreshToken||refreshToken.length<20||refreshToken.length>4096)return res.status(400).json({error:"A valid refresh token is required."});
+  const base=(process.env.SUPABASE_URL||"").replace(/\/+$/, "");
+  const publishable=String(process.env.SUPABASE_PUBLISHABLE_KEY||"").trim();
+  if(!base||!publishable)return res.status(503).json({error:"Login service is not configured."});
+  try{
+    const response=await fetch(base+"/auth/v1/token?grant_type=refresh_token",{
+      method:"POST",headers:{apikey:publishable,"Content-Type":"application/json"},
+      body:JSON.stringify({refresh_token:refreshToken})
+    });
+    const session=await response.json().catch(()=>({}));
+    if(!response.ok||!session.access_token)return res.status(401).json({error:"Your saved session expired. Please sign in again."});
+    res.set("Cache-Control","no-store").json({ok:true,session:{
+      access_token:session.access_token,refresh_token:session.refresh_token,
+      expires_at:session.expires_at,expires_in:session.expires_in,
+      token_type:session.token_type,user:session.user
+    }});
+  }catch(error){res.status(503).json({error:"Could not refresh your session right now."});}
+});
+
 app.post("/api/customer/login", async (req,res) => {
   const now=Date.now(), ip=req.ip||"unknown";
   const recent=(loginAttempts.get(ip)||[]).filter(t=>now-t<15*60*1000);
