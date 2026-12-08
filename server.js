@@ -197,7 +197,6 @@ const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 0.10;
 const PAPER_MIN_START_CAPITAL_USDT = 50;
-const PAPER_MAX_START_CAPITAL_USDT = 1000000000;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.10;
@@ -508,7 +507,7 @@ app.post("/api/paper/reset", requirePaperAdmin, async (req,res) => {
     paperExecutionBusy=true;
     const fee=Number(req.body?.feePercentPerSide ?? 0.1);
     const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
-    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
+    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
     if(!Number.isFinite(fee)||fee<0||fee>2)return res.status(400).json({error:"Fee must be between 0 and 2 percent per side."});
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     if(markets.length<2)return res.status(503).json({error:"At least two fresh exchange order books are required to start.",details:errors});
@@ -734,7 +733,7 @@ paperBootstrapTimer.unref?.();
 app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $1 maximum notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
-  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
+  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
   const {markets,errors}=await getPaperMarkets("BTCUSDT");
   if(markets.length<2)return res.status(503).json({error:"Cannot start: fewer than two fresh exchange books are available.",details:errors});
   if(!paperAccount){
@@ -982,7 +981,7 @@ function customerPaperSnapshot(row) {
     note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used."};
 }
 async function initializeCustomerPaperAccount(capital,markets) {
-  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)
+  if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)
     throw new Error("Starting paper balance must be at least $50 USDT.");
   if(!Array.isArray(markets)||markets.length<2) throw new Error("At least two fresh exchange order books are required.");
   const cash={},coin={},perSide=capital/(markets.length*2);
@@ -1097,7 +1096,7 @@ app.post("/api/customer/paper/start",customerAuth,async(req,res)=>{
   try{
     if(paperAuto.autoStartBlocked)return res.status(503).json({error:"The owner has activated the global emergency stop. Customer scanners are locked."});
     const capital=Number(req.body?.initialCapital??PAPER_MIN_START_CAPITAL_USDT);
-    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Enter a virtual starting balance of at least $50 USDT."});
+    if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)return res.status(400).json({error:"Enter a virtual starting balance of at least $50 USDT."});
     const marketsResult=await getPaperMarkets("BTCUSDT");
     if(marketsResult.markets.length<2)return res.status(503).json({error:"At least two fresh exchange order books are required.",details:marketsResult.errors});
     const old=await customerPaperGet(uid);
