@@ -142,7 +142,6 @@
     const signupForm = $("cust-register-form");
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
-    const verifyButton = $("cust-verify");
     const googleButton = $("cust-google");
     const modeToggle = $("cust-mode-toggle");
     const recoveryHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -238,26 +237,21 @@
       }
       const fullName = $("cust-full-name").value.trim();
       if (fullName.length < 2) { status("Enter your full name."); return; }
-      status("Sending registration request…");
+      status("Creating your account without OTP…");
       signupButton.disabled = true;
       signupButton.textContent = "Creating account…";
       try {
-        const redirectTo = window.location.origin + window.location.pathname;
-        const data = await authRequest("signup?redirect_to=" + encodeURIComponent(redirectTo), { [id.kind]: id.value, password, data: { full_name: fullName, name: fullName } });
-        if (saveSession(data, id.value)) {
-          status("Account created successfully. You are now signed in.");
-        } else if (data.user?.identities?.length === 0) {
-          status("An account may already exist with this email. Please sign in or use password reset.");
-        } else {
-          if (id.kind === "phone") {
-            $("cust-phone-verify").hidden = false;
-            status("SMS verification code requested for " + id.value + ". Enter the code below to activate your account. If no SMS arrives, the Supabase SMS provider must be configured.");
-          } else {
-            status("Registration request accepted for " + id.value + ". Check your Gmail inbox and spam folder for the confirmation link. Open it to activate your account, then sign in with this Gmail address and the password you created here.");
-          }
-        }
-      } catch (error) {
-        status("Registration failed: " + (error?.message || "Unknown error. Please try again."));
+        const response = await fetch("/api/customer/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ identifier: id.value, password, fullName }),
+          cache: "no-store"
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || "Account creation failed. Please try again.");
+        const data = await authRequest("token?grant_type=password", { [id.kind]: id.value, password });
+        if (!saveSession(data, id.value)) throw new Error("Your account was created, but automatic sign-in failed. Please use the sign-in option.");
+        status("Account created successfully. No OTP required. You are now signed in.");
       } finally {
         signupButton.disabled = false;
         signupButton.textContent = "Create account";
@@ -294,26 +288,6 @@
         resetButton.disabled = false;
         resetButton.textContent = "Forgot password?";
       }
-    });
-
-    verifyButton?.addEventListener("click", async () => {
-      let id;
-      try { id = getIdentifier(); } catch (error) { status(error.message); return; }
-      if (id.kind !== "phone") { status("Enter the phone number used during registration."); return; }
-      const otp = $("cust-otp").value.trim();
-      if (!/^\d{6}$/.test(otp)) { status("Enter the 6-digit SMS code."); return; }
-      verifyButton.disabled = true;
-      try {
-        const data = await authRequest("verify", { phone: id.value, token: otp, type: "sms" });
-        if (saveSession(data, id.value)) {
-          $("cust-phone-verify").hidden = true;
-          status("Phone verified. Your account is active.");
-        } else {
-          $("cust-phone-verify").hidden = true;
-          status("Phone verified. Sign in using your phone number and password.");
-        }
-      } catch (error) { status(error.message); }
-      finally { verifyButton.disabled = false; }
     });
 
     $("cust-logout")?.addEventListener("click", () => {
