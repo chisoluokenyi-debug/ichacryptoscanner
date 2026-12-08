@@ -9,3 +9,5 @@
 #cust-auth-area[hidden]{display:none!important}
 
 .hero[hidden]{display:none!important}#summary[hidden],#scanner[hidden],#opportunities[hidden],#paper-trading[hidden],#exchange-vault[hidden]{display:none!important}.dashboard-menu button{cursor:pointer}.dashboard-menu button.active{background:linear-gradient(110deg,#22c9b8,#4279f6);color:#061322;border-color:transparent}.dashboard-menu button[aria-current="page"]{font-weight:900}
+
+#risk-notice[hidden]{display:none!important}
