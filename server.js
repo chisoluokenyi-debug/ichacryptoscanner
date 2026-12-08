@@ -207,7 +207,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 1;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-08-paper-risk-guard-v5";
+const PAPER_BUILD_VERSION = "2026-12-08-customer-data-isolation-v1";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -491,8 +491,8 @@ async function refreshPaperMarkToMarket() {
   })().finally(() => { paperMarkRefreshPromise = null; });
   return paperMarkRefreshPromise;
 }
-app.get("/api/paper/ledger",(_req,res)=>res.set("Cache-Control","no-store").json(paperLedgerStatus()));
-app.get("/api/paper/state", async (_req,res) => {
+app.get("/api/paper/ledger",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store").json(paperLedgerStatus()));
+app.get("/api/paper/state", requirePaperAdmin, async (_req,res) => {
   const refresh = await refreshPaperMarkToMarket().catch(error => ({ ok:false, reason:error.message || "Quote refresh failed." }));
   const snapshot = paperSnapshot();
   snapshot.dailyMarkToMarketStale = !!paperAccount && !refresh.ok;
@@ -731,7 +731,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $1 maximum notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
+app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $1 maximum notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
@@ -909,43 +909,16 @@ app.get("/api/customer/me", customerAuth, (req,res) => {
 
 // Customer-facing read-only summary. The owner key remains required for all paper controls.
 // This is the shared platform paper account, not an individual customer's money or earnings.
-app.get("/api/customer/paper-summary", customerAuth, async (req,res) => {
-  try {
-    if (!paperAccount) return res.set("Cache-Control","no-store").json({
-      initialized:false,
-      message:"The platform paper account has not been started yet.",
-      persistenceEnabled:paperLedgerStatus().connected
-    });
-    const refresh = await refreshPaperMarkToMarket().catch(error => ({ok:false,reason:error.message || "Quote refresh failed."}));
-    const trades = Array.isArray(paperAccount.trades) ? paperAccount.trades : [];
-    const today = paperLocalDayKey();
-    const todays = trades.filter(t => t.at && paperLocalDayKey(new Date(t.at)) === today);
-    const sumProfit = list => list.reduce((sum,t)=>sum+Math.max(0,Number(t.netPnl)||0),0);
-    const sumLoss = list => list.reduce((sum,t)=>sum+Math.max(0,-(Number(t.netPnl)||0)),0);
-    const dailyFees = todays.reduce((sum,t)=>sum+(Number(t.buyFee)||0)+(Number(t.sellFee)||0),0);
-    const snapshot = paperSnapshot();
-    res.set("Cache-Control","no-store").json({
-      initialized:true,
-      mode:"SHARED PLATFORM PAPER SIMULATION",
-      dailyRealizedProfit:sumProfit(todays),
-      dailyRealizedLoss:sumLoss(todays),
-      dailyNetRealizedPnl:todays.reduce((sum,t)=>sum+(Number(t.netPnl)||0),0),
-      dailyMarkToMarketPnl:snapshot.dailyMarkToMarketPnl,
-      dailyMarkToMarketStale:!refresh.ok,
-      dailyMarkToMarketUpdatedAt:snapshot.dailyRiskUpdatedAt,
-      tradesToday:todays.length,
-      feesToday:dailyFees,
-      realizedProfit:snapshot.realizedProfit,
-      realizedLoss:snapshot.realizedLoss,
-      realizedPnl:snapshot.realizedPnl,
-      totalEquity:snapshot.totalEquity,
-      totalPnl:snapshot.totalPnl,
-      persistenceEnabled:snapshot.persistenceEnabled,
-      note:"Shared platform paper simulation only. These figures are not personal customer funds, withdrawals, or guaranteed earnings."
-    });
-  } catch(error) {
-    res.status(503).json({error:"Could not load the paper summary right now."});
-  }
+app.get("/api/customer/paper-summary", customerAuth, async (_req,res) => {
+  // Never expose the platform owner's shared paper account as a customer's
+  // personal balance, profit, loss, or trading history.
+  res.set("Cache-Control","no-store").json({
+    initialized:false,
+    mode:"CUSTOMER PAPER ACCOUNT",
+    message:"Your personal paper account is not available yet. Customer balances and results are kept separate from the platform owner's test account.",
+    personalAccountReady:false,
+    note:"No customer funds are held and no real exchange orders are placed."
+  });
 });
 
 async function vaultRequest(method,userId,exchangeId,encrypted) {
