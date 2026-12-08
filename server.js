@@ -466,7 +466,7 @@ async function refreshPaperMarkToMarket() {
   return paperMarkRefreshPromise;
 }
 app.get("/api/paper/ledger",(_req,res)=>res.set("Cache-Control","no-store").json(paperLedgerStatus()));
-app.get("/api/paper/state", async (_req,res) => {
+app.get("/api/paper/state", requirePaperAdmin, async (_req,res) => {
   const refresh = await refreshPaperMarkToMarket().catch(error => ({ ok:false, reason:error.message || "Quote refresh failed." }));
   const snapshot = paperSnapshot();
   snapshot.dailyMarkToMarketStale = !!paperAccount && !refresh.ok;
@@ -628,7 +628,7 @@ let autoTimer=setInterval(()=>{if(paperAuto.enabled)runAutomaticCycle();},AUTO_S
 autoTimer.unref?.();
 // Automatic paper scanning is opt-in. Do not consume exchange API limits on every service restart.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $1.25 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
