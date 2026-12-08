@@ -203,7 +203,7 @@ const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.20;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.10;
-const PAPER_BUILD_VERSION = "2026-12-07-mexc-paper-v1";
+const PAPER_BUILD_VERSION = "2026-12-08-all-coins-scan-v1";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -561,7 +561,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
 
 
 const AUTO_SCAN_INTERVAL_MS = 5 * 60 * 1000;
-let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, opportunities:[], lastBtcMidByExchange:{} };
+let paperAuto = { enabled:false, running:false, lastScanAt:null, lastTrade:null, lastError:null, scans:0, scannedPairs:0, scanErrors:0, opportunities:[], lastBtcMidByExchange:{} };
 async function executeAutoPaperBTC(markets) {
   if(!paperAccount)return {skipped:"Paper account is not initialized."};
   const risk=updatePaperRisk(markets);
@@ -607,9 +607,15 @@ async function runAutomaticCycle() {
   paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
   try {
     if(!paperAccount){paperAuto.enabled=false;paperAuto.lastError="Paper account is not initialized.";return;}
+    // Scan every configured USDT coin on every cycle, even when BTC-specific
+    // execution safeguards later decide that no paper trade may be placed.
+    const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
+    paperAuto.scannedPairs=results.length;
+    paperAuto.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
+    paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     const {markets,errors}=await getPaperMarkets("BTCUSDT");
     const risk=updatePaperRisk(markets);
-    if(!risk.ok){if(risk.stopped)paperAuto.enabled=false;paperAuto.lastError=risk.reason||"Fresh market risk check unavailable; no paper trade made.";return;}
+    if(!risk.ok){if(risk.stopped)paperAuto.enabled=false;paperAuto.lastError="All-coin scan completed; BTC execution paused: "+(risk.reason||"Fresh market risk check unavailable.");return;}
     const spreads=markets.map(m=>({exchange:m.exchange,spread:marketSpreadPct(m),mid:(m.bid+m.ask)/2}));
     const wide=spreads.find(x=>!Number.isFinite(x.spread)||x.spread>PAPER_MAX_SPREAD_PCT);
     if(wide){paperAuto.lastError="Safety pause: "+wide.exchange+" BTC spread exceeds "+PAPER_MAX_SPREAD_PCT+"%.";return;}
@@ -618,8 +624,6 @@ async function runAutomaticCycle() {
     paperAuto.lastBtcMidByExchange=Object.fromEntries(spreads.map(x=>[x.exchange,x.mid]));
     if(!Object.keys(previous).length){paperAuto.lastError="Safety check: collecting first BTC price baseline; no trade this cycle.";return;}
     if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_BTC_MOVE_PCT+"% since the previous scan.";return;}
-    const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
-    paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
     // Do not apply the public scanner's fixed $1 threshold to a $5 paper order.
     // The execution routine independently checks depth, fees, slippage and risk.
     const outcome=await executeAutoPaperBTC(markets);
@@ -669,7 +673,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Scans all 60 supported USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution is BTCUSDT only; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
+app.get("/api/paper/auto/state",(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all configured USDT pairs across Binance, Bybit, OKX and MEXC and ranks the best opportunities; automatic paper execution remains BTCUSDT only pending per-coin virtual inventory support; requires at least $0.05 estimated net after fees and slippage reserve; rejects BTC books wider than 0.20%; pauses if BTC moves more than 0.50% between scans; $2 daily mark-to-market stop uses fresh sell bids after estimated fees; missing/stale risk quotes pause execution."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT||capital>PAPER_MAX_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
