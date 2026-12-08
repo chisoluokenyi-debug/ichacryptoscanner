@@ -60,8 +60,27 @@
     $("customer-dashboard").hidden = false;
     $("dashboard-greeting").textContent = "Welcome to your dashboard, " + (email || "customer");
     $("exchange-vault").hidden = false;
+    document.querySelector(".hero")?.setAttribute("hidden", "");
+    showDashboardView("summary");
     status("Signed in as " + (email || "customer") + ". Your connections are private to your account.");
     loadConnections();
+  }
+
+  function showDashboardView(view) {
+    const views = ["summary", "scanner", "opportunities", "paper-trading", "exchange-vault"];
+    const titles = { summary: "Overview", scanner: "Market Scanner", opportunities: "Opportunities", "paper-trading": "Paper Trading", "exchange-vault": "Exchange Accounts" };
+    if (!views.includes(view)) view = "summary";
+    for (const id of views) {
+      const section = $(id);
+      if (section) section.hidden = id !== view;
+    }
+    const title = $("dashboard-view-title");
+    if (title) title.textContent = titles[view];
+    document.querySelectorAll("[data-dashboard-view]").forEach(button => {
+      const active = button.dataset.dashboardView === view;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-current", active ? "page" : "false");
+    });
   }
 
   async function loadConnections() {
@@ -306,6 +325,7 @@
     }
     $("cust-logout")?.addEventListener("click", signOut);
     $("dashboard-logout")?.addEventListener("click", signOut);
+    document.querySelectorAll("[data-dashboard-view]").forEach(button => button.addEventListener("click", () => showDashboardView(button.dataset.dashboardView)));
 
     $("cust-save")?.addEventListener("click", async () => {
       const button = $("cust-save");
