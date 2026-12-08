@@ -25,26 +25,78 @@
     if(status)status.textContent=message||"";
   }
 
-  async function customerPnlState(){
-    const token=localStorage.getItem("icha_customer_access_token");
-    if(!token)return;
+  function customerToken(){return localStorage.getItem("icha_customer_access_token")||"";}
+  async function customerRequest(path,method="GET",body){
+    const token=customerToken();if(!token)throw new Error("Sign in to manage your personal paper account.");
+    const r=await fetch(path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,cache:"no-store"});
+    const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Customer paper account request failed.");return d;
+  }
+  function ensureCustomerPaperControls(){
+    const panel=$("paper-trading");if(!panel||$("customer-paper-controls"))return;
+    const wrap=document.createElement("div");wrap.id="customer-paper-controls";wrap.style.cssText="display:grid;gap:12px;margin:14px 0";
+    wrap.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end"><label style="flex:1;min-width:150px">VIRTUAL STARTING BALANCE (USDT)<input id="customer-paper-capital" type="number" min="50" step="1" value="50" style="display:block;width:100%;padding:12px;margin-top:6px"></label><button id="customer-paper-start" type="button">Start paper scanner</button><button id="customer-paper-stop" type="button" class="secondary">Stop</button><button id="customer-paper-reset" type="button" class="secondary">Reset account</button></div><p id="customer-paper-state" class="notice" aria-live="polite">Sign in to create your separate virtual paper account. Minimum starting balance: $50 USDT.</p><div class="summary"><div class="panel"><small>SCANNER</small><strong id="customer-paper-running">—</strong></div><div class="panel"><small>COINS SCANNED</small><strong id="customer-paper-scanned">—</strong></div><div class="panel"><small>LAST CYCLE</small><strong id="customer-paper-last-scan">—</strong></div></div><div id="customer-paper-history" class="paper-history"><h4>Your trade history</h4><p class="notice">No personal paper trades yet.</p></div>';
+    const before=panel.querySelector(".sub");panel.insertBefore(wrap,before||panel.lastChild);
+    $("customer-paper-start").addEventListener("click",()=>customerPaperAction("start"));
+    $("customer-paper-stop").addEventListener("click",()=>customerPaperAction("stop"));
+    $("customer-paper-reset").addEventListener("click",()=>customerPaperAction("reset"));
+  }
+  async function customerPaperAction(action){
+    const state=$("customer-paper-state"),buttons=["customer-paper-start","customer-paper-stop","customer-paper-reset"].map($);
+    buttons.forEach(b=>{if(b)b.disabled=true;});
     try{
-      const r=await fetch("/api/customer/paper-summary",{headers:{Authorization:"Bearer "+token,Accept:"application/json"},cache:"no-store"});
-      const d=await r.json().catch(()=>({}));
-      if(!r.ok)throw new Error(d.error||"Could not load read-only P&L.");
-      if(!d.initialized){renderPnlPlaceholder("not-started",d.message+" Personal paper trading and P&L will appear here after customer-specific accounts are implemented.");return;}
-      const dailyVals=[money(d.dailyRealizedProfit),money(d.dailyRealizedLoss),money(d.dailyNetRealizedPnl),d.dailyMarkToMarketPnl==null?"Waiting for fresh quotes":(d.dailyMarkToMarketStale?"STALE · ":"")+money(d.dailyMarkToMarketPnl),String(d.tradesToday),money(d.feesToday)];
+      const body=action==="stop"?{}:{initialCapital:Number($("customer-paper-capital")?.value||50)};
+      const d=await customerRequest("/api/customer/paper/"+action,"POST",body);
+      if(state)state.textContent=action==="start"?"Your personal paper scanner is running. It checks every five minutes.":action==="stop"?"Your personal scanner has stopped.":"Your personal virtual account has been reset and is stopped.";
+      await customerPnlState();
+    }catch(e){if(state)state.textContent=e.message||"Action failed.";}
+    finally{buttons.forEach(b=>{if(b)b.disabled=false;});}
+  }
+  function renderCustomerTrades(trades){
+    const box=$("customer-paper-history");if(!box)return;
+    box.replaceChildren();const heading=document.createElement("h4");heading.textContent="Your trade history";box.appendChild(heading);
+    if(!trades?.length){const p=document.createElement("p");p.className="notice";p.textContent="No personal paper trades yet. A scan does not guarantee a trade.";box.appendChild(p);return;}
+    const table=document.createElement("div");table.className="table-wrap";const t=document.createElement("table");
+    const thead=document.createElement("thead"),hr=document.createElement("tr");
+    ["DATE","COIN","BUY","SELL","NOTIONAL","NET P&L"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});thead.appendChild(hr);t.appendChild(thead);
+    const tbody=document.createElement("tbody");
+    trades.slice(0,100).forEach(tr=>{const row=document.createElement("tr");[
+      new Date(tr.at).toLocaleString(),String(tr.symbol||"BTCUSDT"),String(tr.buy||"—"),String(tr.sell||"—"),money(tr.notionalUsdt),money(tr.netPnl)
+    ].forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===5)td.className=Number(tr.netPnl)>0?"positive":"negative";row.appendChild(td);});tbody.appendChild(row);});
+    t.appendChild(tbody);table.appendChild(t);box.appendChild(table);
+  }
+  async function customerPnlState(){
+    ensureCustomerPaperControls();
+    const token=customerToken();if(!token)return;
+    try{
+      const d=await customerRequest("/api/customer/paper-summary");
+      if(!d.initialized){
+        renderPnlPlaceholder("not-started",d.message||"Create your personal paper account to begin.");
+        const state=$("customer-paper-state");if(state)state.textContent=d.message||"Choose a starting balance of at least $50.";
+        return;
+      }
+      const trades=Array.isArray(d.trades)?d.trades:[];
+      const today=localDayKey(new Date());
+      const todays=trades.filter(t=>t.at&&localDayKey(new Date(t.at))===today);
+      const dailyProfit=todays.reduce((n,t)=>n+Math.max(0,Number(t.netPnl)||0),0);
+      const dailyLoss=todays.reduce((n,t)=>n+Math.max(0,-(Number(t.netPnl)||0)),0);
+      const dailyFees=todays.reduce((n,t)=>n+Number(t.buyFee||0)+Number(t.sellFee||0),0);
+      const dailyPnl=d.dailyRisk?Number(d.dailyRisk.lastEquity)-Number(d.dailyRisk.startingEquity):null;
+      const dailyVals=[money(dailyProfit),money(dailyLoss),money(dailyProfit-dailyLoss),dailyPnl==null?"Waiting for fresh quotes":money(dailyPnl),String(todays.length),money(dailyFees)];
       const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
       const totalsVals=[money(d.realizedProfit),money(d.realizedLoss),money(d.realizedPnl),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl)];
       const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
       for(const [id,labels,values] of [["paper-daily-summary",dailyLabels,dailyVals],["paper-total-summary",totalLabels,totalsVals]]){
-        const grid=$(id);if(!grid)continue;
-        grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
-        [...grid.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=values[i];const v=Number(values[i].replace(/[^0-9.-]/g,""));if([2,3,4].includes(i)&&Number.isFinite(v))el.querySelector("strong").className=v>0?"positive":v<0?"negative":"";});
+        const grid=$(id);if(!grid)continue;grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
+        [...grid.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=values[i];const v=Number(String(values[i]).replace(/[^0-9.-]/g,""));if([2,3,4].includes(i)&&Number.isFinite(v))el.querySelector("strong").className=v>0?"positive":v<0?"negative":"";});
       }
-      const status=$("paper-pnl-status");
-      if(status)status.textContent="Read-only shared platform paper simulation · Updated "+new Date().toLocaleTimeString()+" · Not personal customer earnings.";
-    }catch(error){const status=$("paper-pnl-status");if(status)status.textContent=error.message||"P&L temporarily unavailable.";}
+      const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · Updated "+new Date().toLocaleTimeString()+" · Simulation only.";
+      const state=$("customer-paper-state");if(state)state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+" · "+(d.scannerState?.lastError||"No current safety warnings.");
+      const running=$("customer-paper-running");if(running)running.textContent=d.scannerEnabled?"RUNNING":"STOPPED";
+      const scanned=$("customer-paper-scanned");if(scanned)scanned.textContent=d.scannerState?.scannedPairs??"—";
+      const last=$("customer-paper-last-scan");if(last)last.textContent=d.scannerState?.lastScanAt?new Date(d.scannerState.lastScanAt).toLocaleTimeString():"Waiting";
+      if($("customer-paper-capital")&&d.initialCapital)$("customer-paper-capital").value=d.initialCapital;
+      renderCustomerTrades(trades);
+    }catch(error){const status=$("paper-pnl-status");if(status)status.textContent=error.message||"Personal paper P&L temporarily unavailable.";}
   }
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
   function showError(message) {
@@ -107,7 +159,7 @@
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
     customerPnlState();
-    setStatus("Scanner ready. Minimum target: $1.00 estimated net profit after both trading fees. Results are estimates, not guaranteed profits. Customer paper accounts are not enabled yet.");
+    setStatus("Scanner ready. Market estimates are read-only; customer paper accounts run separately in simulation only.");
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
   window.addEventListener("error",()=>showError("Page script error. Reload and try again."));
