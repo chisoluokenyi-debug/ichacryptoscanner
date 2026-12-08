@@ -11,3 +11,5 @@
 .hero[hidden]{display:none!important}#summary[hidden],#scanner[hidden],#opportunities[hidden],#paper-trading[hidden],#exchange-vault[hidden]{display:none!important}.dashboard-menu button{cursor:pointer}.dashboard-menu button.active{background:linear-gradient(110deg,#22c9b8,#4279f6);color:#061322;border-color:transparent}.dashboard-menu button[aria-current="page"]{font-weight:900}
 
 #risk-notice[hidden]{display:none!important}
+
+.customer-dashboard-menu nav a{display:flex;align-items:center;justify-content:center;min-height:42px;padding:10px 12px;border:1px solid #314765;border-radius:9px;background:#0a1424;color:#dceaff;text-decoration:none;font-size:12px;font-weight:700;text-align:center}.customer-dashboard-menu nav a:hover{border-color:#49d6c5;color:#65e1d0}.customer-dashboard-menu nav a.secondary{background:#243650;color:#eaf1ff;border-color:#3b506d}
