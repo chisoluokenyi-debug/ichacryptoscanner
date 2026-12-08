@@ -87,12 +87,12 @@
     }
   }
 
-  async function finishFacebookSignIn() {
+  async function finishGoogleSignIn() {
     const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const accessToken = hash.get("access_token");
     const errorDescription = hash.get("error_description") || hash.get("error");
     if (errorDescription) {
-      status("Facebook sign-in failed: " + decodeURIComponent(errorDescription.replace(/\+/g, " ")));
+      status("Google sign-in failed: " + decodeURIComponent(errorDescription.replace(/\+/g, " ")));
       history.replaceState(null, "", window.location.pathname + window.location.search);
       return;
     }
@@ -104,7 +104,7 @@
         cache: "no-store"
       });
       const user = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(user.message || user.msg || "Could not verify the Facebook account.");
+      if (!response.ok) throw new Error(user.message || user.msg || "Could not verify the Google account.");
       saveSession({ access_token: accessToken }, user.email || user.user_metadata?.email || "Facebook account");
       status("Facebook account connected. You are signed in.");
     } catch (error) {
@@ -112,9 +112,9 @@
     }
   }
 
-  function startFacebookSignIn() {
+  function startGoogleSignIn() {
     const redirectTo = window.location.origin + window.location.pathname;
-    const url = SUPABASE_URL + "/auth/v1/authorize?provider=facebook&redirect_to=" + encodeURIComponent(redirectTo);
+    const url = SUPABASE_URL + "/auth/v1/authorize?provider=google&redirect_to=" + encodeURIComponent(redirectTo);
     window.location.assign(url);
   }
 
@@ -124,7 +124,7 @@
     const loginButton = $("cust-login");
     const resetButton = $("cust-reset");
     const verifyButton = $("cust-verify");
-    const facebookButton = $("cust-facebook");
+    const googleButton = $("cust-google");
     const modeToggle = $("cust-mode-toggle");
     let accountMode = "signup";
     function setAccountMode(mode) {
