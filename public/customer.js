@@ -105,10 +105,10 @@
       });
       const user = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(user.message || user.msg || "Could not verify the Google account.");
-      saveSession({ access_token: accessToken }, user.email || user.user_metadata?.email || "Facebook account");
-      status("Facebook account connected. You are signed in.");
+      saveSession({ access_token: accessToken }, user.email || user.user_metadata?.email || "Google account");
+      status("Google account connected. You are signed in.");
     } catch (error) {
-      status("Facebook sign-in failed: " + error.message);
+      status("Google sign-in failed: " + error.message);
     }
   }
 
@@ -149,8 +149,8 @@
     }
     modeToggle?.addEventListener("click", () => setAccountMode(accountMode === "signup" ? "login" : "signup"));
     setAccountMode("signup");
-    facebookButton?.addEventListener("click", startFacebookSignIn);
-    finishFacebookSignIn();
+    googleButton?.addEventListener("click", startGoogleSignIn);
+    finishGoogleSignIn();
 
     signupForm?.addEventListener("submit", async event => {
       event.preventDefault();
