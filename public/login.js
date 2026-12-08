@@ -5,6 +5,9 @@
   const dashboard=$("customer-dashboard"),emailLabel=$("customer-dashboard-email");
   const register=$("email-register-panel"),login=$("email-login-panel");
   function showSignedIn(email){
+    document.body.classList.add("customer-signed-in");
+    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page.id!=="scanner";});
+    const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
     if(emailLabel)emailLabel.textContent=email||"Signed in";
     if(register)register.hidden=true;
     if(login)login.hidden=true;
@@ -13,6 +16,8 @@
     if(state)state.textContent="Your account is signed in. Choose an item from the dashboard menu.";
   }
   function showSignedOut(message){
+    document.body.classList.remove("customer-signed-in");
+    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=false;});
     localStorage.removeItem("icha_customer_access_token");
     localStorage.removeItem("icha_customer_refresh_token");
     if(dashboard)dashboard.hidden=true;
@@ -49,5 +54,13 @@
     finally{button.disabled=false;button.textContent="Login";}
   });
   $("customer-logout")?.addEventListener("click",()=>showSignedOut("You have been logged out."));
+  document.querySelectorAll(".customer-dashboard-menu nav a[href^=\"#\"]").forEach(link=>link.addEventListener("click",()=>{
+    const id=link.getAttribute("href").slice(1);
+    const target=document.getElementById(id);
+    const page=target?.closest("[data-dashboard-page]");
+    if(page){document.querySelectorAll("[data-dashboard-page]").forEach(item=>{item.hidden=item!==page;});}
+    const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
+    if(target)setTimeout(()=>target.scrollIntoView({behavior:"smooth",block:"start"}),0);
+  }));
   verifySavedSession();
 })();
