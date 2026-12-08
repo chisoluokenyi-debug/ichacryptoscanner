@@ -22,6 +22,7 @@
         localStorage.setItem("icha_customer_access_token",result.session.access_token);
         if(result.session.refresh_token)localStorage.setItem("icha_customer_refresh_token",result.session.refresh_token);
         status.textContent="Account created successfully. You are signed in.";
+        window.dispatchEvent(new CustomEvent("icha:session-ready",{detail:{email:result.session.user?.email||email}}));
       }else{
         status.textContent=result.message||"Account created successfully.";
       }
