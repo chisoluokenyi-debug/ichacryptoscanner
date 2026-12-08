@@ -662,9 +662,9 @@ function encryptSecret(value) {
 }
 async function customerAuth(req,res,next) {
   try {
-    const token=(req.get("authorization")||"").replace(/^Bearer\\s+/i,"").trim();
+    const token=(req.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
     if(!token) return res.status(401).json({error:"Sign in to continue."});
-    const base=(process.env.SUPABASE_URL||"").replace(/\\/$/,"");
+    const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
     const service=process.env.SUPABASE_SERVICE_ROLE_KEY;
     if(!base||!service) return res.status(503).json({error:"Customer account service is not configured."});
     const response=await fetch(base+"/auth/v1/user",{headers:{apikey:service,Authorization:"Bearer "+token}});
@@ -676,7 +676,7 @@ async function customerAuth(req,res,next) {
   } catch(e) { res.status(503).json({error:"Customer authentication temporarily unavailable."}); }
 }
 async function vaultRequest(method, userId, exchangeId, encrypted) {
-  const base=(process.env.SUPABASE_URL||"").replace(/\\/$/,"");
+  const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   const url=base+"/rest/v1/exchange_connections";
   const headers={apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"return=minimal"};
@@ -689,7 +689,7 @@ async function vaultRequest(method, userId, exchangeId, encrypted) {
 }
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
   try {
-    const base=process.env.SUPABASE_URL.replace(/\\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const base=process.env.SUPABASE_URL.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
     const q=new URLSearchParams({select:"exchange_id,connection_status,last_verified_at,updated_at",user_id:"eq."+req.customer.id});
     const r=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key}});
     if(!r.ok) throw new Error("Could not load saved exchange connections.");
