@@ -1043,9 +1043,12 @@ async function customerPaperExecute(account,markets,state) {
   account.cash[buy.exchange]-=bought.quote+buyFee;account.coin[buy.exchange]=(account.coin[buy.exchange]||0)+q;
   account.coin[sell.exchange]-=q;account.cash[sell.exchange]=(account.cash[sell.exchange]||0)+sold.quote-sellFee;
   if(account.cash[buy.exchange]<-1e-8||account.coin[sell.exchange]<-1e-10)return {skipped:"Negative virtual balance prevented execution."};
-  account.realizedPnl=(Number(account.realizedPnl)||0)+best.net;
+  // The reserve is an execution hurdle, not a cash debit. Record realized P&L
+  // from the virtual cash/coin movements after actual simulated trading fees.
+  account.realizedPnl=(Number(account.realizedPnl)||0)+pnl;
   const trade={id:crypto.randomUUID(),at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,
-    quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:best.net,grossPnl:pnl,netAfterReserve:best.net,
+    quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:pnl,
+    grossPnl:sold.quote-bought.quote,slippageReserveUsdt:reserve,netAfterReserve:best.net,
     netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
   account.trades.unshift(trade);state.lastTrade=trade;
   const after=customerPaperRisk(account,markets);
