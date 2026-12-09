@@ -208,7 +208,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-funded-route-execution-pnl-v14";
+const PAPER_BUILD_VERSION = "2026-12-09-visible-manual-scan-safety-v15";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -290,7 +290,7 @@ app.get("/api/scan", async (req,res) => {
   const markets=result.markets;
   const opp=result.best && result.best.net >= MIN_NET_PROFIT_USDT ? [result.best] : [];
   res.set("Cache-Control","no-store");
-  res.json({symbol,budget:cfg.budget,feePercentPerSide:cfg.fee,checkedAt:new Date().toISOString(),markets,opportunities:opp,errors:result.errors.map(e=>e.exchange+": "+e.message),notice:"Read-only estimate using visible order-book depth. Fees applied on both sides. Assumes funds and inventory already exist on both exchanges. Excludes withdrawal/network fees, taxes, latency, slippage beyond sampled depth and price movement. No trades are placed."});
+  res.json({symbol,budget:cfg.budget,feePercentPerSide:cfg.fee,checkedAt:new Date().toISOString(),markets,bestEstimate:result.best,opportunities:opp,errors:result.errors.map(e=>e.exchange+": "+e.message),notice:"Read-only estimate using visible order-book depth. Fees applied on both sides. Assumes funds and inventory already exist on both exchanges. Excludes withdrawal/network fees, taxes, latency, slippage beyond sampled depth and price movement. No trades are placed."});
 });
 app.get("/api/scan-all", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
