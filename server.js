@@ -207,7 +207,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v9";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v10";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -962,10 +962,14 @@ function customerPaperEquity(account,results) {
       if(!(Number(quantity)>0))continue;
       const quote=quotes.get(exchange);
       let bid=Number(quote?.bid);
-      if(bid>0)account.lastMarks[symbol][exchange]={bid,updatedAt:new Date(now).toISOString()};
+      if(bid>0)account.lastMarks[symbol][exchange]={bid,updatedAt:new Date(now).toISOString(),source:"exchange"};
       else {
+        // A temporarily missing venue book must not freeze the whole portfolio. Use the lowest fresh bid from another venue as a conservative proxy, then a short-lived cached mark only if no venue has a quote.
+        const proxyBids=(result?.markets||[]).map(m=>Number(m.bid)).filter(v=>Number.isFinite(v)&&v>0);
+        const proxyBid=proxyBids.length?Math.min(...proxyBids):0;
         const cached=account.lastMarks[symbol][exchange],age=cached?.updatedAt?now-Date.parse(cached.updatedAt):Infinity;
-        if(Number(cached?.bid)>0&&age<=15*60*1000)bid=Number(cached.bid);
+        if(proxyBid>0){bid=proxyBid;account.lastMarks[symbol][exchange]={bid,updatedAt:new Date(now).toISOString(),source:"conservative_cross_exchange_proxy"};}
+        else if(Number(cached?.bid)>0&&age<=15*60*1000)bid=Number(cached.bid);
         else throw new Error("Waiting for a fresh or recent mark price for "+symbol+" on "+exchange+".");
       }
       equity+=Number(quantity)*bid*(1-fee);
