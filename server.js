@@ -206,7 +206,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v5";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v6";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1085,7 +1085,8 @@ async function customerPaperExecute(account,results,state) {
       const cash=Number(account.cash[buy.exchange]||0);
       const available=Number(account.holdings?.[symbol]?.[sell.exchange]||0);
       if(cash<=0||available<=0)continue;
-      const spend=Math.min(cap,cash/(1+fee/100)),bought=depthQuote(buy.asks,spend);
+      // Size the buy to the actual coin inventory available on the sell exchange; otherwise a $5 cap can exceed the small per-coin virtual allocation and reject every route.
+      const spend=Math.min(cap,cash/(1+fee/100),available*buy.ask),bought=depthQuote(buy.asks,spend);
       if(!bought.filled||bought.base<=0||bought.base>available)continue;
       const sold=depthSell(sell.bids,bought.base);
       if(!sold.filled)continue;
