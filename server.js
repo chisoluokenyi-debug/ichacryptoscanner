@@ -970,7 +970,7 @@ function customerPaperSnapshot(row) {
   return {initialized:!!(a.initialCapital&&a.cash&&a.coin),mode:"CUSTOMER PAPER ONLY",
     scannerEnabled:!!row?.scanner_enabled,scannerStopped:row?.scanner_stopped!==false,
     initialCapital:a.initialCapital??null,cash:a.cash||{},coin:a.coin||{},realizedPnl:Number(a.realizedPnl)||0,
-    realizedProfit,realizedLoss,totalEquity:equity,totalPnl:equity===null?null:equity-Number(a.initialCapital||0),
+    realizedProfit,realizedLoss,totalEquity:equity,totalPnl:equity===null?null:equity-Number(a.initialCapital||0),\n    unrealizedPnl:equity===null?null:(equity-Number(a.initialCapital||0))-Number(a.realizedPnl||0),
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"BTCUSDT",
@@ -1030,9 +1030,9 @@ async function customerPaperExecute(account,markets,state) {
   account.cash[buy.exchange]-=bought.quote+buyFee;account.coin[buy.exchange]=(account.coin[buy.exchange]||0)+q;
   account.coin[sell.exchange]-=q;account.cash[sell.exchange]=(account.cash[sell.exchange]||0)+sold.quote-sellFee;
   if(account.cash[buy.exchange]<-1e-8||account.coin[sell.exchange]<-1e-10)return {skipped:"Negative virtual balance prevented execution."};
-  account.realizedPnl=(Number(account.realizedPnl)||0)+pnl;
+  account.realizedPnl=(Number(account.realizedPnl)||0)+best.net;
   const trade={id:crypto.randomUUID(),at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,
-    quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.net,
+    quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:best.net,grossPnl:pnl,netAfterReserve:best.net,
     netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
   account.trades.unshift(trade);state.lastTrade=trade;
   const after=customerPaperRisk(account,markets);
