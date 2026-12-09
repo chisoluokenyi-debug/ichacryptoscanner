@@ -214,11 +214,11 @@ const PAPER_MAX_SPREAD_PCT = 0.10;
 const PAPER_CUSTOMER_MAX_SPREAD_PCT = 0.50;
 const PAPER_MAX_PRICE_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
-const PAPER_MAX_AUTO_TRADE_USDT = 5;
+const PAPER_MAX_AUTO_TRADE_PCT = 30;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-route-diagnostics-v21";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-cap-30pct-v22";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1035,7 +1035,7 @@ function customerPaperSnapshot(row) {
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
-      maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
+      maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:Number(((Number(equity??initialCapital)||0)*(PAPER_MAX_AUTO_TRADE_PCT/100)).toFixed(2)),maxTradePct:PAPER_MAX_AUTO_TRADE_PCT,
       minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticExecutionMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,automaticExecutionMinimumNetProfitPct:AUTO_PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
     note:"Virtual simulation only. All 60 supported pairs are scanned every cycle. Virtual inventory is concentrated in the strongest currently observed pairs so small starting balances can support realistic paper order sizes; unfunded pairs remain scan-only until reallocated. No customer deposits or real exchange orders are used."};
@@ -1118,7 +1118,7 @@ async function customerPaperExecute(account,results,state) {
   if(!Object.keys(previous).length)return {skipped:"Collecting first price baseline for all supported coins; no trade this cycle."};
   const fee=Number(account.feePercentPerSide);
   if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Invalid paper fee setting."};
-  const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10);
+  const equity=Number(risk.equity),cap=equity*(PAPER_MAX_AUTO_TRADE_PCT/100);
   // Do not pre-filter by the fixed $5 scanner estimate. A coin can have insufficient
   // depth for a full $5 scan while still supporting a smaller, fully fillable paper order.
   // Recheck every pair with at least two live venues using fresh order-book depth.
