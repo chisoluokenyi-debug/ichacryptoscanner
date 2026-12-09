@@ -203,7 +203,7 @@ async function mexc(symbol) {
 const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
-const PAPER_MIN_NET_PROFIT_USDT = 0.01;
+const PAPER_MIN_NET_PROFIT_USDT = 1; // Automatic paper trades must clear at least $1 net after fees and slippage reserve.
 const PAPER_MIN_NET_PROFIT_PCT = 0.10; // Require at least 0.10% net after fees and the slippage reserve.
 const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
@@ -216,7 +216,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-paper-diagnostics-funded-scope-v17";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-minimum-one-dollar-v18";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
