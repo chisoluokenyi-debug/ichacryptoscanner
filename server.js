@@ -1082,7 +1082,8 @@ function migrateCustomerPaperAccount(account,results) {
 }
 async function customerPaperExecute(account,results,state) {
   const risk=customerPaperRisk(account,results);
-  if(risk.stopped)return {skipped:risk.reason};
+  if(risk.stopped)return {stopped:true,skipped:risk.reason};
+  if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop is active; customer paper execution is locked."};
   const trades=account.trades||[];
   const recent=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
   if(recent.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recent.every(t=>Number(t.netPnl)<0))
@@ -1108,7 +1109,9 @@ async function customerPaperExecute(account,results,state) {
     unfundedRoutes:0,depthRejected:0,profitableRoutes:0,belowProfitThreshold:0,selectedSymbols:[...fundedSymbols]};
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
   for(const candidate of candidates){
+    if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated during scanning; no customer paper execution is allowed."};
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
+    if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated during market refresh; no customer paper execution is allowed."};
     if(markets.length<2) {lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
     diagnostics.liveVenuePairs++;
     const prior=previous[symbol]||{};
@@ -1146,6 +1149,9 @@ async function customerPaperExecute(account,results,state) {
     const minNet=Math.max(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(PAPER_MIN_NET_PROFIT_PCT/100));
     if(best.net<minNet){diagnostics.belowProfitThreshold++;continue;}
     const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
+    // Final emergency-stop check after all asynchronous market requests and
+    // immediately before changing this customer's virtual balances.
+    if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated before simulated execution; no trade was recorded."};
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
        Number(account.holdings?.[symbol]?.[sell.exchange]||0)+1e-12<q)continue;
     account.cash[buy.exchange]-=bought.quote+buyFee;
