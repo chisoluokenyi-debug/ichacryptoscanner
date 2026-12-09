@@ -90,7 +90,14 @@
         [...grid.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=values[i];const v=Number(String(values[i]).replace(/[^0-9.-]/g,""));if([2,3,4].includes(i)&&Number.isFinite(v))el.querySelector("strong").className=v>0?"positive":v<0?"negative":"";});
       }
       const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · "+trades.length+" completed trade(s) · Updated "+new Date().toLocaleTimeString()+" · Realized P&L changes only when a simulated trade completes; live mark-to-market is shown separately.";
-      const state=$("customer-paper-state");if(state)state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+" · "+(d.scannerState?.lastError||"No current safety warnings.");
+      const state=$("customer-paper-state");
+      if(state){
+        const diag=d.scannerState?.executionDiagnostics;
+        const checks=diag
+          ? " · Execution checks: "+diag.pairsConsidered+" funded coins, "+diag.liveVenuePairs+" live, "+diag.profitableRoutes+" candidate routes, "+diag.executed+" trade executed"
+          : "";
+        state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+checks+" · "+(d.scannerState?.lastError||"No current safety warnings.");
+      }
       const running=$("customer-paper-running");if(running){running.textContent=d.scannerEnabled?"ON":"OFF";running.className=d.scannerEnabled?"positive":"negative";}
       const cycles=$("customer-paper-scan-count");if(cycles)cycles.textContent=String(Number(d.scannerState?.scans)||0);
       const scanned=$("customer-paper-scanned");if(scanned)scanned.textContent=d.scannerState?.scannedPairs??"—";
