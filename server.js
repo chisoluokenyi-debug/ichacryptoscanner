@@ -1136,7 +1136,9 @@ app.post("/api/customer/paper/start",customerAuth,async(req,res)=>{
     if(risk.stopped)return res.status(409).json({error:risk.reason||"Risk checks prevent starting."});
     const row=await customerPaperSave(uid,{user_id:uid,account,scanner_enabled:true,scanner_stopped:false,scanner_state:{...(old?.scanner_state||{}),lastError:null,lastBtcMidByExchange:{},startedAt:new Date().toISOString()}});
     res.set("Cache-Control","no-store").json({ok:true,...customerPaperSnapshot(row)});
-    customerPaperRunCycle();
+    // Run the first cycle only after finally releases this account lock.
+    // Calling customerPaperRunCycle() inline here caused it to skip this user.
+    setTimeout(()=>customerPaperRunCycle(),0);
   }catch(e){res.status(503).json({error:e.message||"Could not start your paper scanner."});}
   finally{customerPaperLocks.delete(uid);}
 });
