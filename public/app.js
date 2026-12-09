@@ -80,16 +80,16 @@
       const dailyProfit=todays.reduce((n,t)=>n+Math.max(0,Number(t.netPnl)||0),0);
       const dailyLoss=todays.reduce((n,t)=>n+Math.max(0,-(Number(t.netPnl)||0)),0);
       const dailyFees=todays.reduce((n,t)=>n+Number(t.buyFee||0)+Number(t.sellFee||0),0);
-      const dailyPnl=d.dailyRisk?Number(d.dailyRisk.lastEquity)-Number(d.dailyRisk.startingEquity):null;
-      const dailyVals=[money(dailyProfit),money(dailyLoss),money(dailyProfit-dailyLoss),dailyPnl==null?"Waiting for fresh quotes":money(dailyPnl),String(todays.length),money(dailyFees)];
+      const dailyPnl=Number.isFinite(Number(d.dailyMarkToMarketPnl))?Number(d.dailyMarkToMarketPnl):null;
+      const dailyVals=[money(dailyProfit),money(dailyLoss),money(dailyProfit-dailyLoss),dailyPnl===null?"Waiting for fresh quotes":money(dailyPnl),String(todays.length),money(dailyFees)];
       const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
       const totalsVals=[money(d.realizedProfit),money(d.realizedLoss),money(d.realizedPnl),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl),d.unrealizedPnl==null?"Waiting for fresh quotes":money(d.unrealizedPnl)];
-      const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
+      const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE","UNREALIZED P&L"];
       for(const [id,labels,values] of [["paper-daily-summary",dailyLabels,dailyVals],["paper-total-summary",totalLabels,totalsVals]]){
         const grid=$(id);if(!grid)continue;grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
         [...grid.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=values[i];const v=Number(String(values[i]).replace(/[^0-9.-]/g,""));if([2,3,4].includes(i)&&Number.isFinite(v))el.querySelector("strong").className=v>0?"positive":v<0?"negative":"";});
       }
-      const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · Updated "+new Date().toLocaleTimeString()+" · Simulation only.";
+      const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · "+trades.length+" completed trade(s) · Updated "+new Date().toLocaleTimeString()+" · Realized P&L changes only when a simulated trade completes; live mark-to-market is shown separately.";
       const state=$("customer-paper-state");if(state)state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+" · "+(d.scannerState?.lastError||"No current safety warnings.");
       const running=$("customer-paper-running");if(running){running.textContent=d.scannerEnabled?"ON":"OFF";running.className=d.scannerEnabled?"positive":"negative";}
       const cycles=$("customer-paper-scan-count");if(cycles)cycles.textContent=String(Number(d.scannerState?.scans)||0);
