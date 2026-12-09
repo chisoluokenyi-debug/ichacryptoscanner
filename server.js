@@ -204,7 +204,9 @@ const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 1; // Automatic paper trades must clear at least $1 net after fees and slippage reserve.
-const PAPER_MIN_NET_PROFIT_PCT = 0.10; // Require at least 0.10% net after fees and the slippage reserve.
+const PAPER_MIN_NET_PROFIT_PCT = 0.10; // Manual paper-trade target after fees and the slippage reserve.
+const AUTO_PAPER_MIN_NET_PROFIT_USDT = 0.01; // Automatic paper execution requires strictly positive net after fees and reserve.
+const AUTO_PAPER_MIN_NET_PROFIT_PCT = 0.00; // No extra percentage hurdle; net must still exceed the positive USDT floor.
 const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
@@ -216,7 +218,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-paper-trade-safety-consistency-v19";
+const PAPER_BUILD_VERSION = "2026-12-09-auto-paper-positive-net-v20";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -288,7 +290,7 @@ async function pool(items, limit, fn) {
 // Start one combined Binance depth stream for all configured spot pairs.
 startBinanceWebSocket();
 
-app.get("/api/health", (_req,res) => res.set("Cache-Control","no-store, no-cache, must-revalidate").json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",buildVersion:PAPER_BUILD_VERSION,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,paperMinimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,paperMinimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,paperDailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,paperLossStopMethod:"mark-to-market virtual equity using fresh bid prices for all held supported pairs after estimated sell fees",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
+app.get("/api/health", (_req,res) => res.set("Cache-Control","no-store, no-cache, must-revalidate").json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",buildVersion:PAPER_BUILD_VERSION,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,paperMinimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,paperMinimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticPaperMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,paperDailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,paperLossStopMethod:"mark-to-market virtual equity using fresh bid prices for all held supported pairs after estimated sell fees",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
@@ -658,7 +660,7 @@ async function executeAutoPaperBTC(markets) {
   }
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
-  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT||best.netAfterReserve/best.bought.quote*100<PAPER_MIN_NET_PROFIT_PCT)return {skipped:"No fully fillable BTC route clears the $"+PAPER_MIN_NET_PROFIT_USDT.toFixed(2)+" net and "+PAPER_MIN_NET_PROFIT_PCT.toFixed(2)+"% net-return thresholds after fees and slippage reserve."};
+  if(!best||best.netAfterReserve<AUTO_PAPER_MIN_NET_PROFIT_USDT||best.netAfterReserve/best.bought.quote*100<AUTO_PAPER_MIN_NET_PROFIT_PCT)return {skipped:"No fully fillable BTC route has at least $"+AUTO_PAPER_MIN_NET_PROFIT_USDT.toFixed(2)+" positive net after fees and slippage reserve."};
   const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
@@ -1031,7 +1033,7 @@ function customerPaperSnapshot(row) {
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
-      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
+      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticExecutionMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,automaticExecutionMinimumNetProfitPct:AUTO_PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
     note:"Virtual simulation only. All 60 supported pairs are scanned every cycle. Virtual inventory is concentrated in the strongest currently observed pairs so small starting balances can support realistic paper order sizes; unfunded pairs remain scan-only until reallocated. No customer deposits or real exchange orders are used."};
 }
@@ -1163,7 +1165,7 @@ async function customerPaperExecute(account,results,state) {
     const best=routes[0];
     if(!best)continue;
     diagnostics.profitableRoutes++;
-    const minNet=Math.max(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(PAPER_MIN_NET_PROFIT_PCT/100));
+    const minNet=Math.max(AUTO_PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(AUTO_PAPER_MIN_NET_PROFIT_PCT/100));
     if(best.net<minNet){diagnostics.belowProfitThreshold++;continue;}
     const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
     // Final emergency-stop check after all asynchronous market requests and
