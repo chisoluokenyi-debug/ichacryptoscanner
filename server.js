@@ -212,13 +212,13 @@ const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.10;
 const PAPER_CUSTOMER_MAX_SPREAD_PCT = 0.50;
-const PAPER_MAX_BTC_MOVE_PCT = 0.50;
+const PAPER_MAX_PRICE_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
 const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-auto-paper-positive-net-v20";
+const PAPER_BUILD_VERSION = "2026-12-09-route-diagnostics-v21";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -466,7 +466,7 @@ function paperRiskStatus() {
     dailyRiskUpdatedAt:risk?.updatedAt || null,dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,
     dailyLossLimitReached:!!risk?.stopped,dailyLossStopActive:!!risk?.stopped,
     paperExecutionMinNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,
-    maxPaperSpreadPct:PAPER_MAX_SPREAD_PCT,maxBtcMovePctBetweenScans:PAPER_MAX_BTC_MOVE_PCT,maxPriceMovePctBetweenScans:PAPER_MAX_BTC_MOVE_PCT,
+    maxPaperSpreadPct:PAPER_MAX_SPREAD_PCT,maxBtcMovePctBetweenScans:PAPER_MAX_PRICE_MOVE_PCT,maxPriceMovePctBetweenScans:PAPER_MAX_PRICE_MOVE_PCT,
     slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
     maxDailyAutoTrades:null,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
     maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,accountRiskStopped:!!paperAccount?.accountRisk?.stopped,
@@ -704,10 +704,10 @@ async function runAutomaticCycle() {
     const wide=spreads.find(x=>!Number.isFinite(x.spread)||x.spread>PAPER_MAX_SPREAD_PCT);
     if(wide){paperAuto.lastError="Safety pause: "+wide.exchange+" BTC spread exceeds "+PAPER_MAX_SPREAD_PCT+"%.";return;}
     const previous=paperAuto.lastBtcMidByExchange||{};
-    const volatile=spreads.find(x=>previous[x.exchange] && Math.abs((x.mid-previous[x.exchange])/previous[x.exchange])*100>PAPER_MAX_BTC_MOVE_PCT);
+    const volatile=spreads.find(x=>previous[x.exchange] && Math.abs((x.mid-previous[x.exchange])/previous[x.exchange])*100>PAPER_MAX_PRICE_MOVE_PCT);
     paperAuto.lastBtcMidByExchange=Object.fromEntries(spreads.map(x=>[x.exchange,x.mid]));
     if(!Object.keys(previous).length){paperAuto.lastError="Safety check: collecting first BTC price baseline; no trade this cycle.";return;}
-    if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_BTC_MOVE_PCT+"% since the previous scan.";return;}
+    if(volatile){paperAuto.lastError="Safety pause: "+volatile.exchange+" BTC moved more than "+PAPER_MAX_PRICE_MOVE_PCT+"% since the previous scan.";return;}
     // Re-check immediately before execution in case the owner pressed Stop during quote refresh.
     if(!paperAuto.enabled||paperAuto.autoStartBlocked){paperAuto.lastError="Owner stop is active. No paper trade was executed.";return;}
     // Do not apply the public scanner's fixed $1 threshold to a $5 paper order.
@@ -1031,6 +1031,7 @@ function customerPaperSnapshot(row) {
     realizedProfit,realizedLoss,closedTradesCount:trades.length,totalEquity:equity,totalPnl,
     unrealizedPnl:totalPnl===null?null:totalPnl-netRealizedPnl,dailyMarkToMarketPnl,
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
+    executionDiagnostics:row?.scanner_state?.executionDiagnostics||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
@@ -1126,27 +1127,30 @@ async function customerPaperExecute(account,results,state) {
   const fundedSymbols=new Set(Array.isArray(account.activeSymbols)&&account.activeSymbols.length
     ? account.activeSymbols : Object.keys(account.holdings||{}));
   const candidates=(results||[]).filter(r=>r&&fundedSymbols.has(r.symbol)&&Array.isArray(r.markets)&&r.markets.length>=2);
-  const diagnostics={pairsConsidered:candidates.length,liveVenuePairs:0,spreadRejected:0,priceMoveRejected:0,
-    unfundedRoutes:0,depthRejected:0,profitableRoutes:0,belowProfitThreshold:0,selectedSymbols:[...fundedSymbols]};
+  const diagnostics={pairsConsidered:candidates.length,liveVenuePairs:0,noFreshVenuePairs:0,spreadRejected:0,priceMoveRejected:0,
+    unfundedRoutes:0,depthRejected:0,fillableRoutes:0,positiveNetRoutes:0,belowProfitThreshold:0,selectedSymbols:[...fundedSymbols],bySymbol:{}};
+  const symbolStats=symbol=>diagnostics.bySymbol[symbol]||(diagnostics.bySymbol[symbol]={liveExchanges:[],noFreshVenuePairs:false,spreadRejected:0,priceMoveRejected:0,unfundedRoutes:0,depthRejected:0,fillableRoutes:0,positiveNetRoutes:0,belowProfitThreshold:0,lastCheckedAt:new Date().toISOString(),routeNotes:[]});
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
   for(const candidate of candidates){
     if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated during scanning; no customer paper execution is allowed."};
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
     if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated during market refresh; no customer paper execution is allowed."};
-    if(markets.length<2) {lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
+    if(markets.length<2) {diagnostics.noFreshVenuePairs++;const stats=symbolStats(symbol);stats.noFreshVenuePairs=true;stats.liveExchanges=markets.map(m=>m.exchange);lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
     diagnostics.liveVenuePairs++;
+    const stats=symbolStats(symbol);stats.liveExchanges=markets.map(m=>m.exchange);
     const prior=previous[symbol]||{};
     const routes=[];
     for(const buy of markets)for(const sell of markets){
       if(buy.exchange===sell.exchange)continue;
-      if(marketSpreadPct(buy)>PAPER_CUSTOMER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_CUSTOMER_MAX_SPREAD_PCT){diagnostics.spreadRejected++;continue;}
+      const buySpread=marketSpreadPct(buy),sellSpread=marketSpreadPct(sell);
+      if(buySpread>PAPER_CUSTOMER_MAX_SPREAD_PCT||sellSpread>PAPER_CUSTOMER_MAX_SPREAD_PCT){diagnostics.spreadRejected++;stats.spreadRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"spread",buySpreadPct:Number(buySpread.toFixed(4)),sellSpreadPct:Number(sellSpread.toFixed(4))});continue;}
       const oldBuy=Number(prior[buy.exchange]),oldSell=Number(prior[sell.exchange]);
       const buyMove=oldBuy>0?Math.abs(((buy.bid+buy.ask)/2-oldBuy)/oldBuy)*100:0;
       const sellMove=oldSell>0?Math.abs(((sell.bid+sell.ask)/2-oldSell)/oldSell)*100:0;
-      if(buyMove>PAPER_MAX_BTC_MOVE_PCT||sellMove>PAPER_MAX_BTC_MOVE_PCT){diagnostics.priceMoveRejected++;continue;}
+      if(buyMove>PAPER_MAX_PRICE_MOVE_PCT||sellMove>PAPER_MAX_PRICE_MOVE_PCT){diagnostics.priceMoveRejected++;stats.priceMoveRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"price_move",buyMovePct:Number(buyMove.toFixed(4)),sellMovePct:Number(sellMove.toFixed(4)),limitPct:PAPER_MAX_PRICE_MOVE_PCT});continue;}
       const cash=Number(account.cash[buy.exchange]||0);
       const available=Number(account.holdings?.[symbol]?.[sell.exchange]||0);
-      if(cash<=0||available<=0){diagnostics.unfundedRoutes++;continue;}
+      if(cash<=0||available<=0){diagnostics.unfundedRoutes++;stats.unfundedRoutes++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"no_cash_or_inventory",buyCashUsdt:Number(cash.toFixed(6)),sellInventory:Number(available.toFixed(10))});continue;}
       // Fit the order to both books and the virtual inventory. This lets a smaller
       // order execute when the books cannot fill the full $5 cap, without assuming
       // liquidity that is not present in the current depth snapshot.
@@ -1155,9 +1159,9 @@ async function customerPaperExecute(account,results,state) {
       const spend=Math.min(cap,cash/(1+fee/100),available*buy.ask,buyDepthQuote,sellDepthBase*buy.ask);
       if(!Number.isFinite(spend)||spend<=0)continue;
       const bought=depthQuote(buy.asks,spend);
-      if(!bought.filled||bought.base<=0||bought.base>available){diagnostics.depthRejected++;continue;}
+      if(!bought.filled||bought.base<=0||bought.base>available){diagnostics.depthRejected++;stats.depthRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"buy_depth"});continue;}
       const sold=depthSell(sell.bids,bought.base);
-      if(!sold.filled){diagnostics.depthRejected++;continue;}
+      if(!sold.filled){diagnostics.depthRejected++;stats.depthRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"sell_depth"});continue;}
       const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
       const pnl=sold.quote-sellFee-bought.quote-buyFee;
       const reserve=(bought.quote+sold.quote)*(PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE/100);
@@ -1166,9 +1170,11 @@ async function customerPaperExecute(account,results,state) {
     routes.sort((a,b)=>b.net-a.net);
     const best=routes[0];
     if(!best)continue;
-    diagnostics.profitableRoutes++;
+    diagnostics.fillableRoutes++;stats.fillableRoutes++;
+    stats.bestRoute={buy:best.buy.exchange,sell:best.sell.exchange,estimatedNetUsdt:Number(best.net.toFixed(6)),notionalUsdt:Number(best.bought.quote.toFixed(6))};
+    if(best.net>0){diagnostics.positiveNetRoutes++;stats.positiveNetRoutes++;}
     const minNet=Math.max(AUTO_PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(AUTO_PAPER_MIN_NET_PROFIT_PCT/100));
-    if(best.net<minNet){diagnostics.belowProfitThreshold++;continue;}
+    if(best.net<minNet){diagnostics.belowProfitThreshold++;stats.belowProfitThreshold++;stats.routeNotes.push({buy:best.buy.exchange,sell:best.sell.exchange,reason:"below_net_profit_floor",estimatedNetUsdt:Number(best.net.toFixed(6)),requiredNetUsdt:Number(minNet.toFixed(6))});continue;}
     const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
     // Final emergency-stop check after all asynchronous market requests and
     // immediately before changing this customer's virtual balances.
@@ -1193,13 +1199,13 @@ async function customerPaperExecute(account,results,state) {
   }
   state.executionDiagnostics={...diagnostics,executed:false,updatedAt:new Date().toISOString()};
   const blockers=[];
-  if(diagnostics.priceMoveRejected)blockers.push(diagnostics.priceMoveRejected+" route checks rejected by the "+PAPER_MAX_BTC_MOVE_PCT+"% price-movement safety filter");
+  if(diagnostics.priceMoveRejected)blockers.push(diagnostics.priceMoveRejected+" route checks rejected by the "+PAPER_MAX_PRICE_MOVE_PCT+"% price-movement safety filter");
   if(diagnostics.spreadRejected)blockers.push(diagnostics.spreadRejected+" route checks rejected by the spread limit");
   if(diagnostics.unfundedRoutes)blockers.push(diagnostics.unfundedRoutes+" routes lacked cash or sellable inventory on the required exchange");
   if(diagnostics.depthRejected)blockers.push(diagnostics.depthRejected+" routes failed the live order-book depth check");
   if(diagnostics.belowProfitThreshold)blockers.push(diagnostics.belowProfitThreshold+" routes failed the minimum net-profit threshold after fees and slippage reserve");
-  if(!diagnostics.liveVenuePairs)blockers.push("no funded coin had two fresh exchange books");
-  return {skipped:blockers.length?"No paper trade this cycle: "+blockers.join("; ")+".":lastReason};
+  if(diagnostics.noFreshVenuePairs)blockers.push(diagnostics.noFreshVenuePairs+" funded coins had fewer than two fresh exchange books");
+  return {skipped:blockers.length?"No paper trade this cycle: "+blockers.join("; ")+".":lastReason,diagnostics};
 }
 
 async function customerPaperRunCycle() {
