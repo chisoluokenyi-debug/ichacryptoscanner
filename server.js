@@ -206,7 +206,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v6";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v7";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1093,7 +1093,7 @@ async function customerPaperExecute(account,results,state) {
       const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
       const pnl=sold.quote-sellFee-bought.quote-buyFee;
       const reserve=(bought.quote+sold.quote)*(PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE/100);
-      routes.push({symbol,buy,sell,bought,sold,buyFee,sellFee,pnl,net:pnl-reserve});
+      routes.push({symbol,buy,sell,bought,sold,buyFee,sellFee,pnl,reserve,net:pnl-reserve});
     }
     routes.sort((a,b)=>b.net-a.net);
     const best=routes[0];
