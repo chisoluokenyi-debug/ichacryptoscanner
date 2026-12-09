@@ -585,13 +585,15 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
     paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
     paperAccount.coin[sell.exchange]-=quantity;
-    paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee;
+    // Apply the same conservative slippage reserve to the manual paper ledger
+    // that the automatic executor uses, so displayed equity matches recorded net P&L.
+    paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee-best.slippageReserve;
     if(paperAccount.cash[buy.exchange]<-1e-8||paperAccount.coin[sell.exchange]<-1e-10){
       paperAccount=beforeTrade;
       return res.status(409).json({error:"Paper trade blocked: it would create a negative virtual cash or coin balance."});
     }
-    paperAccount.realizedPnl+=pnl;
-    const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.netAfterReserve,netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:false};
+    paperAccount.realizedPnl+=best.netAfterReserve;
+    const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:best.netAfterReserve,grossPnl:sold.quote-bought.quote,slippageReserveUsdt:best.slippageReserve,netAfterReserve:best.netAfterReserve,netPercent:best.netAfterReserve/bought.quote*100,notionalUsdt:bought.quote,automatic:false,mode:"PAPER"};
     paperAccount.trades.unshift(trade);paperAccount.feePercentPerSide=fee;
     const afterRisk=updatePaperRisk(markets);
     if(!afterRisk.ok){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}
