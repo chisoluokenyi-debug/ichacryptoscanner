@@ -216,7 +216,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-scan-performance-manual-safety-v16";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-diagnostics-funded-scope-v17";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1019,7 +1019,7 @@ function customerPaperSnapshot(row) {
     unrealizedPnl:totalPnl===null?null:totalPnl-netRealizedPnl,dailyMarkToMarketPnl,
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
-    intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"ALL_SUPPORTED_PAIRS",executionPairs:Object.keys(a.holdings||{}),
+    intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
       minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
@@ -1179,7 +1179,14 @@ async function customerPaperExecute(account,results,state) {
     return after.stopped?{trade,stopped:true,skipped:after.reason}:{trade};
   }
   state.executionDiagnostics={...diagnostics,executed:false,updatedAt:new Date().toISOString()};
-  return {skipped:lastReason};
+  const blockers=[];
+  if(diagnostics.priceMoveRejected)blockers.push(diagnostics.priceMoveRejected+" route checks rejected by the "+PAPER_MAX_BTC_MOVE_PCT+"% price-movement safety filter");
+  if(diagnostics.spreadRejected)blockers.push(diagnostics.spreadRejected+" route checks rejected by the spread limit");
+  if(diagnostics.unfundedRoutes)blockers.push(diagnostics.unfundedRoutes+" routes lacked cash or sellable inventory on the required exchange");
+  if(diagnostics.depthRejected)blockers.push(diagnostics.depthRejected+" routes failed the live order-book depth check");
+  if(diagnostics.belowProfitThreshold)blockers.push(diagnostics.belowProfitThreshold+" routes failed the minimum net-profit threshold after fees and slippage reserve");
+  if(!diagnostics.liveVenuePairs)blockers.push("no funded coin had two fresh exchange books");
+  return {skipped:blockers.length?"No paper trade this cycle: "+blockers.join("; ")+".":lastReason};
 }
 
 async function customerPaperRunCycle() {
@@ -1213,7 +1220,7 @@ async function customerPaperRunCycle() {
             if(outcome.trade)state.lastTrade=outcome.trade;
             if(outcome.stopped){row.scanner_enabled=false;row.scanner_stopped=true;}
           }
-        } catch(e){state.lastError=e.message||"Fresh BTC market data unavailable; cycle skipped.";}
+        } catch(e){state.lastError=e.message||"Fresh market data or paper risk check unavailable; cycle skipped.";}
         // Re-check the global emergency stop immediately before persisting. The
         // owner stop can arrive while market scans or Supabase requests are awaiting.
         if(paperAuto.autoStartBlocked){
