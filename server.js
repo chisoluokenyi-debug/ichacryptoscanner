@@ -200,13 +200,14 @@ const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.10;
+const PAPER_CUSTOMER_MAX_SPREAD_PCT = 0.50;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
 const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v7";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v8";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1001,7 +1002,7 @@ function customerPaperSnapshot(row) {
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"ALL_SUPPORTED_PAIRS",executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
-      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,maximumSpreadPct:PAPER_MAX_SPREAD_PCT,
+      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
     note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used. All supported pairs are eligible for paper execution when virtual balances and risk checks allow."};
 }
@@ -1077,7 +1078,7 @@ async function customerPaperExecute(account,results,state) {
     const routes=[];
     for(const buy of markets)for(const sell of markets){
       if(buy.exchange===sell.exchange)continue;
-      if(marketSpreadPct(buy)>PAPER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_MAX_SPREAD_PCT)continue;
+      if(marketSpreadPct(buy)>PAPER_CUSTOMER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_CUSTOMER_MAX_SPREAD_PCT)continue;
       const oldBuy=Number(prior[buy.exchange]),oldSell=Number(prior[sell.exchange]);
       const buyMove=oldBuy>0?Math.abs(((buy.bid+buy.ask)/2-oldBuy)/oldBuy)*100:0;
       const sellMove=oldSell>0?Math.abs(((sell.bid+sell.ask)/2-oldSell)/oldSell)*100:0;
