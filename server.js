@@ -75,22 +75,30 @@ const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve(), MEXC:
 const exchangeLastRequestAt = { Bybit: 0, OKX: 0, MEXC: 0 };
 const exchangeBlockedUntil = { Bybit: 0, OKX: 0, MEXC: 0 };
 async function throttledExchangeFetch(exchange, url, minGapMs = 300) {
-  const task = exchangeQueues[exchange].then(async () => {
-    const remaining = exchangeBlockedUntil[exchange] - Date.now();
-    if (remaining > 0) throw new Error(exchange + " cooling down after rate limit; retry in about " + Math.ceil(remaining / 1000) + " seconds");
-    const gap = minGapMs - (Date.now() - exchangeLastRequestAt[exchange]);
-    if (gap > 0) await wait(gap);
-    exchangeLastRequestAt[exchange] = Date.now();
-    try {
-      return await fetchJson(url);
-    } catch (error) {
-      const message = String(error.message || error);
-      if (/HTTP 429|rate limit|too many requests/i.test(message)) exchangeBlockedUntil[exchange] = Date.now() + 60 * 1000;
-      throw error;
-    }
-  });
-  exchangeQueues[exchange] = task.catch(() => {});
-  return task;
+  // Serialize request start times, not entire network round trips. The previous
+  // implementation held each exchange queue until its HTTP response completed,
+  // which made a 60-pair scan wait behind up to 60 slow requests per venue.
+  // Keep the same minimum spacing while allowing bounded in-flight requests.
+  let release;
+  const previousSlot = exchangeQueues[exchange];
+  exchangeQueues[exchange] = new Promise(resolve => { release = resolve; });
+  await previousSlot;
+  const remaining = exchangeBlockedUntil[exchange] - Date.now();
+  if (remaining > 0) {
+    release();
+    throw new Error(exchange + " cooling down after rate limit; retry in about " + Math.ceil(remaining / 1000) + " seconds");
+  }
+  const gap = minGapMs - (Date.now() - exchangeLastRequestAt[exchange]);
+  if (gap > 0) await wait(gap);
+  exchangeLastRequestAt[exchange] = Date.now();
+  release();
+  try {
+    return await fetchJson(url);
+  } catch (error) {
+    const message = String(error.message || error);
+    if (/HTTP 429|rate limit|too many requests/i.test(message)) exchangeBlockedUntil[exchange] = Date.now() + 60 * 1000;
+    throw error;
+  }
 }
 
 async function fetchJson(url, timeoutMs = 5000) {
