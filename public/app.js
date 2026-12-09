@@ -16,7 +16,7 @@
     const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
     const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE","UNREALIZED P&L"];
     const dailyValues=mode==="locked"?Array(6).fill("Locked"):["—","—","—","Not started","—","—"];
-    const totalValues=mode==="locked"?Array(5).fill("Locked"):["—","—","—","Not started","Not started"];
+    const totalValues=mode==="locked"?Array(6).fill("Locked"):["—","—","—","Not started","Not started","Not started"];
     for(const [grid,labels,values] of [[daily,dailyLabels,dailyValues],[totals,totalLabels,totalValues]]) {
       if(!grid)continue;
       grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
