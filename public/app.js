@@ -14,7 +14,7 @@
   function renderPnlPlaceholder(mode,message) {
     const daily=$("paper-daily-summary"), totals=$("paper-total-summary"), status=$("paper-pnl-status");
     const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
-    const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
+    const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE","UNREALIZED P&L"];
     const dailyValues=mode==="locked"?Array(6).fill("Locked"):["—","—","—","Not started","—","—"];
     const totalValues=mode==="locked"?Array(5).fill("Locked"):["—","—","—","Not started","Not started"];
     for(const [grid,labels,values] of [[daily,dailyLabels,dailyValues],[totals,totalLabels,totalValues]]) {
@@ -83,7 +83,7 @@
       const dailyPnl=d.dailyRisk?Number(d.dailyRisk.lastEquity)-Number(d.dailyRisk.startingEquity):null;
       const dailyVals=[money(dailyProfit),money(dailyLoss),money(dailyProfit-dailyLoss),dailyPnl==null?"Waiting for fresh quotes":money(dailyPnl),String(todays.length),money(dailyFees)];
       const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
-      const totalsVals=[money(d.realizedProfit),money(d.realizedLoss),money(d.realizedPnl),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl)];
+      const totalsVals=[money(d.realizedProfit),money(d.realizedLoss),money(d.realizedPnl),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl),d.unrealizedPnl==null?"Waiting for fresh quotes":money(d.unrealizedPnl)];
       const totalLabels=["ALL-TIME REALIZED PROFIT","ALL-TIME REALIZED LOSS","ALL-TIME NET REALIZED P&L","CURRENT VIRTUAL EQUITY","TOTAL P&L VS STARTING BALANCE"];
       for(const [id,labels,values] of [["paper-daily-summary",dailyLabels,dailyVals],["paper-total-summary",totalLabels,totalsVals]]){
         const grid=$(id);if(!grid)continue;grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
