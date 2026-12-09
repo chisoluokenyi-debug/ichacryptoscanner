@@ -208,7 +208,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v12";
+const PAPER_BUILD_VERSION = "2026-12-09-balanced-paper-portfolio-v13";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1016,7 +1016,7 @@ function customerPaperSnapshot(row) {
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
       minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
-    note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used. All supported pairs are eligible for paper execution when virtual balances and risk checks allow."};
+    note:"Virtual simulation only. All 60 supported pairs are scanned every cycle. Virtual inventory is concentrated in the strongest currently observed pairs so small starting balances can support realistic paper order sizes; unfunded pairs remain scan-only until reallocated. No customer deposits or real exchange orders are used."};
 }
 function initializeCustomerPaperAccount(capital,results) {
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)
@@ -1026,10 +1026,17 @@ function initializeCustomerPaperAccount(capital,results) {
   const exchanges=[...new Set(usable.flatMap(r=>r.markets.map(m=>m.exchange)))];
   if(exchanges.length<2)throw new Error("At least two exchanges must have fresh market data.");
   const cash={},holdings={},lastMarks={};
-  const cashBudget=capital*0.5,inventoryBudget=capital-cashBudget,markedAt=new Date().toISOString();
+  // Keep all supported pairs in the scan, but do not dilute a small virtual
+  // balance across 60 assets. Fund a capped set of the strongest observed routes.
+  const cashBudget=capital*0.25,inventoryBudget=capital-cashBudget,markedAt=new Date().toISOString();
   for(const exchange of exchanges)cash[exchange]=cashBudget/exchanges.length;
-  const perSymbol=inventoryBudget/usable.length;
-  for(const result of usable){
+  const maxActiveSymbols=Math.max(1,Math.min(12,Math.floor(inventoryBudget/(exchanges.length*2.5))));
+  const funded=usable.slice().sort((a,b)=>{
+    const ap=Number(a.best?.netPct),bp=Number(b.best?.netPct);
+    return (Number.isFinite(bp)?bp:-Infinity)-(Number.isFinite(ap)?ap:-Infinity);
+  }).slice(0,maxActiveSymbols);
+  const perSymbol=inventoryBudget/funded.length;
+  for(const result of funded){
     holdings[result.symbol]={};lastMarks[result.symbol]={};
     const perExchange=perSymbol/result.markets.length;
     for(const market of result.markets){
@@ -1039,22 +1046,29 @@ function initializeCustomerPaperAccount(capital,results) {
     }
   }
   const a={cash,holdings,lastMarks,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),
-    feePercentPerSide:0.1,activeExchanges:exchanges,dailyRisk:null,
+    feePercentPerSide:0.1,activeExchanges:exchanges,activeSymbols:funded.map(r=>r.symbol),
+    portfolioAllocationVersion:2,dailyRisk:null,
     accountRisk:{peakEquity:capital,stopped:false,stoppedAt:null}};
   const risk=customerPaperRisk(a,results);
   if(risk.stopped)throw new Error(risk.reason||"Initial portfolio risk baseline failed.");
   return a;
 }
 function migrateCustomerPaperAccount(account,results) {
-  if(account?.holdings&&Object.keys(account.holdings).length)return account;
-  const btc=customerPaperMarketMap(results).get("BTCUSDT");
-  const byExchange=new Map((btc?.markets||[]).map(m=>[m.exchange,m]));
+  if(account?.portfolioAllocationVersion>=2&&account?.holdings&&Object.keys(account.holdings).length)return account;
   const fee=Number(account?.feePercentPerSide||0.1)/100;
-  let equity=Object.values(account?.cash||{}).reduce((n,v)=>n+Number(v||0),0);
-  for(const [exchange,quantity] of Object.entries(account?.coin||{})){
-    const market=byExchange.get(exchange);
-    if(!market)throw new Error("Cannot safely migrate the existing BTC paper balance until "+exchange+" BTC prices are fresh.");
-    equity+=Number(quantity||0)*Number(market.bid)*(1-fee);
+  let equity=0;
+  if(account?.holdings&&Object.keys(account.holdings).length){
+    // Revalue the old diluted portfolio conservatively before reallocating it.
+    equity=customerPaperEquity(account,results);
+  } else {
+    const btc=customerPaperMarketMap(results).get("BTCUSDT");
+    const byExchange=new Map((btc?.markets||[]).map(m=>[m.exchange,m]));
+    equity=Object.values(account?.cash||{}).reduce((n,v)=>n+Number(v||0),0);
+    for(const [exchange,quantity] of Object.entries(account?.coin||{})){
+      const market=byExchange.get(exchange);
+      if(!market)throw new Error("Cannot safely migrate the existing BTC paper balance until "+exchange+" BTC prices are fresh.");
+      equity+=Number(quantity||0)*Number(market.bid)*(1-fee);
+    }
   }
   if(!Number.isFinite(equity)||equity<PAPER_MIN_START_CAPITAL_USDT)throw new Error("Existing paper balance is below the $50 minimum and cannot be migrated safely.");
   const migrated=initializeCustomerPaperAccount(equity,results);
@@ -1063,7 +1077,7 @@ function migrateCustomerPaperAccount(account,results) {
   migrated.startedAt=account.startedAt||migrated.startedAt;
   migrated.feePercentPerSide=Number(account.feePercentPerSide)||0.1;
   migrated.accountRisk=account.accountRisk||migrated.accountRisk;
-  migrated.dailyRisk=null;
+  migrated.dailyRisk=account.dailyRisk||null;
   return migrated;
 }
 async function customerPaperExecute(account,results,state) {
