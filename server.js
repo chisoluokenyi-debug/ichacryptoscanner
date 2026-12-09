@@ -1084,7 +1084,9 @@ async function customerPaperExecute(account,results,state) {
   const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10);
   const candidates=(results||[]).filter(r=>r.best&&Number(r.best.net)>0).sort((a,b)=>Number(b.best.net)-Number(a.best.net));
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
-  for(const candidate of candidates.slice(0,10)){
+  // Evaluate every qualifying symbol from the 60-pair scan. The old top-10 cap could
+  // hide a tradable route when higher-ranked symbols failed inventory or fresh-book checks.
+  for(const candidate of candidates){
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
     if(markets.length<2) {lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
     const prior=previous[symbol]||{};
