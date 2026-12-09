@@ -207,7 +207,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v8";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v9";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -952,16 +952,23 @@ function customerPaperMarketMap(results) {
   return new Map((Array.isArray(results)?results:[]).map(r=>[r.symbol,r]));
 }
 function customerPaperEquity(account,results) {
-  const bySymbol=customerPaperMarketMap(results),fee=Number(account.feePercentPerSide||0)/100;
+  const bySymbol=customerPaperMarketMap(results),fee=Number(account.feePercentPerSide||0)/100,now=Date.now();
   let equity=Object.values(account.cash||{}).reduce((n,v)=>n+Number(v||0),0);
-  const holdings=account.holdings||{};
+  const holdings=account.holdings||{};account.lastMarks=account.lastMarks||{};
   for(const [symbol,positions] of Object.entries(holdings)){
     const result=bySymbol.get(symbol),quotes=new Map((result?.markets||[]).map(m=>[m.exchange,m]));
+    account.lastMarks[symbol]=account.lastMarks[symbol]||{};
     for(const [exchange,quantity] of Object.entries(positions||{})){
       if(!(Number(quantity)>0))continue;
       const quote=quotes.get(exchange);
-      if(!quote||!(Number(quote.bid)>0))throw new Error("Waiting for fresh "+symbol+" prices from "+exchange+".");
-      equity+=Number(quantity)*Number(quote.bid)*(1-fee);
+      let bid=Number(quote?.bid);
+      if(bid>0)account.lastMarks[symbol][exchange]={bid,updatedAt:new Date(now).toISOString()};
+      else {
+        const cached=account.lastMarks[symbol][exchange],age=cached?.updatedAt?now-Date.parse(cached.updatedAt):Infinity;
+        if(Number(cached?.bid)>0&&age<=15*60*1000)bid=Number(cached.bid);
+        else throw new Error("Waiting for a fresh or recent mark price for "+symbol+" on "+exchange+".");
+      }
+      equity+=Number(quantity)*bid*(1-fee);
     }
   }
   if(!Number.isFinite(equity))throw new Error("Portfolio equity could not be calculated from fresh market prices.");
@@ -1013,19 +1020,20 @@ function initializeCustomerPaperAccount(capital,results) {
   if(usable.length<2)throw new Error("Fresh order books for at least two supported coins are required to initialize the multi-coin paper portfolio.");
   const exchanges=[...new Set(usable.flatMap(r=>r.markets.map(m=>m.exchange)))];
   if(exchanges.length<2)throw new Error("At least two exchanges must have fresh market data.");
-  const cash={},holdings={};
-  const cashBudget=capital*0.5,inventoryBudget=capital-cashBudget;
+  const cash={},holdings={},lastMarks={};
+  const cashBudget=capital*0.5,inventoryBudget=capital-cashBudget,markedAt=new Date().toISOString();
   for(const exchange of exchanges)cash[exchange]=cashBudget/exchanges.length;
   const perSymbol=inventoryBudget/usable.length;
   for(const result of usable){
-    holdings[result.symbol]={};
+    holdings[result.symbol]={};lastMarks[result.symbol]={};
     const perExchange=perSymbol/result.markets.length;
     for(const market of result.markets){
-      const mid=(Number(market.bid)+Number(market.ask))/2;
+      const mid=(Number(market.bid)+Number(market.ask))/2,bid=Number(market.bid);
       if(mid>0)holdings[result.symbol][market.exchange]=perExchange/mid;
+      if(bid>0)lastMarks[result.symbol][market.exchange]={bid,updatedAt:markedAt};
     }
   }
-  const a={cash,holdings,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),
+  const a={cash,holdings,lastMarks,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),
     feePercentPerSide:0.1,activeExchanges:exchanges,dailyRisk:null,
     accountRisk:{peakEquity:capital,stopped:false,stoppedAt:null}};
   const risk=customerPaperRisk(a,results);
