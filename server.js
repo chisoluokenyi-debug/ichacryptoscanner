@@ -195,18 +195,18 @@ async function mexc(symbol) {
 const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
-const PAPER_MIN_NET_PROFIT_USDT = 0.10;
+const PAPER_MIN_NET_PROFIT_USDT = 0.01;
 const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
 const PAPER_MAX_SPREAD_PCT = 0.10;
 const PAPER_MAX_BTC_MOVE_PCT = 0.50;
 const PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE = 0.15;
-const PAPER_MAX_AUTO_TRADE_USDT = 1;
+const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-paper-pnl-accuracy-v3";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-execution-thresholds-v4";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -458,7 +458,7 @@ function paperRiskStatus() {
     slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
     maxDailyAutoTrades:null,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
     maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,accountRiskStopped:!!paperAccount?.accountRisk?.stopped,
-    riskStopMethod:"$2 daily loss stop, 5% account drawdown lock, $1 max trade, no daily trade-count cap; owner can stop automatic mode manually, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
+    riskStopMethod:"$2 daily loss stop, 5% account drawdown lock, $5 max trade, no daily trade-count cap; owner can stop automatic mode manually, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
 }
 function paperSnapshot() {
   if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
@@ -563,7 +563,7 @@ app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
     }
     routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
     const best=routes[0];
-    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $0.10 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
+    if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return res.status(409).json({error:"No simulated route clears the $0.01 paper net threshold after fees and the slippage reserve.",details:errors,minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE});
     const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
     paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
     paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
@@ -617,7 +617,7 @@ async function executeAutoPaperBTC(markets) {
   if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Safety lock: invalid or excessive fee setting."};
   const equity=Number(risk.equity);
   if(!Number.isFinite(equity)||equity<=0)return {skipped:"Safety lock: invalid account equity."};
-  const positionCap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.02);
+  const positionCap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10);
   const routes=[];
   for(const buy of markets)for(const sell of markets){
     if(buy.exchange===sell.exchange)continue;
@@ -736,7 +736,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $1 maximum notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.10 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
+app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $5 maximum notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.01 minimum estimated net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
@@ -1022,7 +1022,7 @@ async function customerPaperExecute(account,markets,state) {
   if(volatile)return {skipped:volatile.exchange+" BTC moved more than 0.50% since the previous scan."};
   const fee=Number(account.feePercentPerSide);
   if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Invalid paper fee setting."};
-  const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.02),routes=[];
+  const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10),routes=[];
   for(const buy of markets)for(const sell of markets){
     if(buy.exchange===sell.exchange)continue;
     if(marketSpreadPct(buy)>PAPER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_MAX_SPREAD_PCT)continue;
@@ -1038,7 +1038,7 @@ async function customerPaperExecute(account,markets,state) {
   }
   routes.sort((a,b)=>b.net-a.net);
   const best=routes[0];
-  if(!best||best.net<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route cleared $0.10 net after fees and slippage reserve."};
+  if(!best||best.net<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route cleared $0.01 net after fees and slippage reserve."};
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,q=bought.base;
   account.cash[buy.exchange]-=bought.quote+buyFee;account.coin[buy.exchange]=(account.coin[buy.exchange]||0)+q;
   account.coin[sell.exchange]-=q;account.cash[sell.exchange]=(account.cash[sell.exchange]||0)+sold.quote-sellFee;
