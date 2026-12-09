@@ -1192,6 +1192,9 @@ async function customerPaperRunCycle() {
 }
 const customerPaperTimer=setInterval(()=>customerPaperRunCycle(),AUTO_SCAN_INTERVAL_MS);
 customerPaperTimer.unref?.();
+// Run one customer paper cycle shortly after each service start/wake; the regular five-minute timer continues afterward.
+const customerPaperStartupTimer=setTimeout(()=>customerPaperRunCycle(),15000);
+customerPaperStartupTimer.unref?.();
 app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
   try{
     const row=await customerPaperGet(req.customer.id);
