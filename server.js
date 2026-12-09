@@ -207,7 +207,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v10";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v11";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1113,7 +1113,7 @@ async function customerPaperExecute(account,results,state) {
     if(!best)continue;
     const minNet=Math.min(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*0.001);
     if(best.net<minNet)continue;
-    const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,q=bought.base;
+    const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
        Number(account.holdings?.[symbol]?.[sell.exchange]||0)+1e-12<q)continue;
     account.cash[buy.exchange]-=bought.quote+buyFee;
