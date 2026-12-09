@@ -658,7 +658,7 @@ async function executeAutoPaperBTC(markets) {
   }
   routes.sort((a,b)=>b.netAfterReserve-a.netAfterReserve);
   const best=routes[0];
-  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT)return {skipped:"No fully fillable BTC route clears the $"+PAPER_MIN_NET_PROFIT_USDT.toFixed(2)+" net threshold after fees and slippage reserve."};
+  if(!best||best.netAfterReserve<PAPER_MIN_NET_PROFIT_USDT||best.netAfterReserve/best.bought.quote*100<PAPER_MIN_NET_PROFIT_PCT)return {skipped:"No fully fillable BTC route clears the $"+PAPER_MIN_NET_PROFIT_USDT.toFixed(2)+" net and "+PAPER_MIN_NET_PROFIT_PCT.toFixed(2)+"% net-return thresholds after fees and slippage reserve."};
   const beforeTrade=structuredClone(paperAccount);
   const {buy,sell,bought,sold,buyFee,sellFee,pnl}=best,quantity=bought.base;
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
