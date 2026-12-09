@@ -1100,22 +1100,25 @@ async function customerPaperExecute(account,results,state) {
   // depth for a full $5 scan while still supporting a smaller, fully fillable paper order.
   // Recheck every pair with at least two live venues using fresh order-book depth.
   const candidates=(results||[]).filter(r=>r&&r.symbol&&Array.isArray(r.markets)&&r.markets.length>=2);
+  const diagnostics={pairsConsidered:candidates.length,liveVenuePairs:0,spreadRejected:0,priceMoveRejected:0,
+    unfundedRoutes:0,depthRejected:0,profitableRoutes:0,belowProfitThreshold:0,selectedSymbols:Object.keys(account.holdings||{})};
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
   for(const candidate of candidates){
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
     if(markets.length<2) {lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
+    diagnostics.liveVenuePairs++;
     const prior=previous[symbol]||{};
     const routes=[];
     for(const buy of markets)for(const sell of markets){
       if(buy.exchange===sell.exchange)continue;
-      if(marketSpreadPct(buy)>PAPER_CUSTOMER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_CUSTOMER_MAX_SPREAD_PCT)continue;
+      if(marketSpreadPct(buy)>PAPER_CUSTOMER_MAX_SPREAD_PCT||marketSpreadPct(sell)>PAPER_CUSTOMER_MAX_SPREAD_PCT){diagnostics.spreadRejected++;continue;}
       const oldBuy=Number(prior[buy.exchange]),oldSell=Number(prior[sell.exchange]);
       const buyMove=oldBuy>0?Math.abs(((buy.bid+buy.ask)/2-oldBuy)/oldBuy)*100:0;
       const sellMove=oldSell>0?Math.abs(((sell.bid+sell.ask)/2-oldSell)/oldSell)*100:0;
-      if(buyMove>PAPER_MAX_BTC_MOVE_PCT||sellMove>PAPER_MAX_BTC_MOVE_PCT)continue;
+      if(buyMove>PAPER_MAX_BTC_MOVE_PCT||sellMove>PAPER_MAX_BTC_MOVE_PCT){diagnostics.priceMoveRejected++;continue;}
       const cash=Number(account.cash[buy.exchange]||0);
       const available=Number(account.holdings?.[symbol]?.[sell.exchange]||0);
-      if(cash<=0||available<=0)continue;
+      if(cash<=0||available<=0){diagnostics.unfundedRoutes++;continue;}
       // Fit the order to both books and the virtual inventory. This lets a smaller
       // order execute when the books cannot fill the full $5 cap, without assuming
       // liquidity that is not present in the current depth snapshot.
@@ -1124,9 +1127,9 @@ async function customerPaperExecute(account,results,state) {
       const spend=Math.min(cap,cash/(1+fee/100),available*buy.ask,buyDepthQuote,sellDepthBase*buy.ask);
       if(!Number.isFinite(spend)||spend<=0)continue;
       const bought=depthQuote(buy.asks,spend);
-      if(!bought.filled||bought.base<=0||bought.base>available)continue;
+      if(!bought.filled||bought.base<=0||bought.base>available){diagnostics.depthRejected++;continue;}
       const sold=depthSell(sell.bids,bought.base);
-      if(!sold.filled)continue;
+      if(!sold.filled){diagnostics.depthRejected++;continue;}
       const buyFee=bought.quote*fee/100,sellFee=sold.quote*fee/100;
       const pnl=sold.quote-sellFee-bought.quote-buyFee;
       const reserve=(bought.quote+sold.quote)*(PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE/100);
@@ -1135,8 +1138,9 @@ async function customerPaperExecute(account,results,state) {
     routes.sort((a,b)=>b.net-a.net);
     const best=routes[0];
     if(!best)continue;
+    diagnostics.profitableRoutes++;
     const minNet=Math.max(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(PAPER_MIN_NET_PROFIT_PCT/100));
-    if(best.net<minNet)continue;
+    if(best.net<minNet){diagnostics.belowProfitThreshold++;continue;}
     const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
        Number(account.holdings?.[symbol]?.[sell.exchange]||0)+1e-12<q)continue;
@@ -1149,10 +1153,11 @@ async function customerPaperExecute(account,results,state) {
       quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:pnl,
       grossPnl:sold.quote-bought.quote,slippageReserveUsdt:reserve,netAfterReserve:best.net,
       netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true,mode:"PAPER"};
-    account.trades.unshift(trade);state.lastTrade=trade;
+    account.trades.unshift(trade);state.lastTrade=trade;state.executionDiagnostics={...diagnostics,executed:true};
     const after=customerPaperRisk(account,results);
     return after.stopped?{trade,stopped:true,skipped:after.reason}:{trade};
   }
+  state.executionDiagnostics={...diagnostics,executed:false,updatedAt:new Date().toISOString()};
   return {skipped:lastReason};
 }
 
