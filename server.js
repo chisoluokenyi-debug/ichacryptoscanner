@@ -1082,10 +1082,11 @@ async function customerPaperExecute(account,results,state) {
   const fee=Number(account.feePercentPerSide);
   if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Invalid paper fee setting."};
   const equity=Number(risk.equity),cap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10);
-  const candidates=(results||[]).filter(r=>r.best&&Number(r.best.net)>0).sort((a,b)=>Number(b.best.net)-Number(a.best.net));
+  // Do not pre-filter by the fixed $5 scanner estimate. A coin can have insufficient
+  // depth for a full $5 scan while still supporting a smaller, fully fillable paper order.
+  // Recheck every pair with at least two live venues using fresh order-book depth.
+  const candidates=(results||[]).filter(r=>r&&r.symbol&&Array.isArray(r.markets)&&r.markets.length>=2);
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
-  // Evaluate every qualifying symbol from the 60-pair scan. The old top-10 cap could
-  // hide a tradable route when higher-ranked symbols failed inventory or fresh-book checks.
   for(const candidate of candidates){
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
     if(markets.length<2) {lastReason="Waiting for at least two fresh exchanges for "+symbol+".";continue;}
@@ -1101,8 +1102,14 @@ async function customerPaperExecute(account,results,state) {
       const cash=Number(account.cash[buy.exchange]||0);
       const available=Number(account.holdings?.[symbol]?.[sell.exchange]||0);
       if(cash<=0||available<=0)continue;
-      // Size the buy to the actual coin inventory available on the sell exchange; otherwise a $5 cap can exceed the small per-coin virtual allocation and reject every route.
-      const spend=Math.min(cap,cash/(1+fee/100),available*buy.ask),bought=depthQuote(buy.asks,spend);
+      // Fit the order to both books and the virtual inventory. This lets a smaller
+      // order execute when the books cannot fill the full $5 cap, without assuming
+      // liquidity that is not present in the current depth snapshot.
+      const buyDepthQuote=(buy.asks||[]).reduce((n,l)=>n+Number(l[0])*Number(l[1]),0);
+      const sellDepthBase=(sell.bids||[]).reduce((n,l)=>n+Number(l[1]),0);
+      const spend=Math.min(cap,cash/(1+fee/100),available*buy.ask,buyDepthQuote,sellDepthBase*buy.ask);
+      if(!Number.isFinite(spend)||spend<=0)continue;
+      const bought=depthQuote(buy.asks,spend);
       if(!bought.filled||bought.base<=0||bought.base>available)continue;
       const sold=depthSell(sell.bids,bought.base);
       if(!sold.filled)continue;
