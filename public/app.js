@@ -93,9 +93,10 @@
       const state=$("customer-paper-state");
       if(state){
         const diag=d.scannerState?.executionDiagnostics;
+        const funded=Number.isFinite(Number(d.fundedPairCount))?" · "+d.fundedPairCount+" funded coin(s) eligible for execution":"";
         const checks=diag
-          ? " · Execution checks: "+diag.pairsConsidered+" funded coins, "+diag.liveVenuePairs+" live, "+diag.profitableRoutes+" candidate routes, "+diag.executed+" trade executed"
-          : "";
+          ? funded+" · Execution checks: "+diag.pairsConsidered+" funded coins, "+diag.liveVenuePairs+" live, "+diag.profitableRoutes+" candidate routes, "+diag.executed+" trade executed"
+          : funded;
         state.textContent=(d.scannerEnabled?"RUNNING":"STOPPED")+" · Virtual equity "+(d.totalEquity==null?"awaiting fresh quotes":money(d.totalEquity))+checks+" · "+(d.scannerState?.lastError||"No current safety warnings.");
       }
       const running=$("customer-paper-running");if(running){running.textContent=d.scannerEnabled?"ON":"OFF";running.className=d.scannerEnabled?"positive":"negative";}
