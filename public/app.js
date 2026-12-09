@@ -112,12 +112,12 @@
     const cell=rows&&rows.querySelector("td"); if(cell) cell.textContent=message;
     setStatus("Scan failed. Check your connection and try again.");
   }
-  function renderRows(items) {
+  function renderRows(items, belowTarget=false) {
     const rows=$("rows"); if(!rows)return;
     if(!items.length){rows.innerHTML='<tr><td colspan="7" class="empty">No fully fillable opportunities found. Try a smaller trade size or scan again later.</td></tr>';return;}
     rows.innerHTML=items.map(()=>'<tr><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join("");
     [...rows.querySelectorAll("tr")].forEach((tr,i)=>{
-      const o=items[i], vals=[o.symbol.replace("USDT","/USDT"),o.buy,o.sell,price(o.buyPrice),price(o.sellPrice),money(o.fees),money(o.net)+" ("+Number(o.netPct).toFixed(3)+"%)"];
+      const o=items[i], vals=[o.symbol.replace("USDT","/USDT"),o.buy,o.sell,price(o.buyPrice),price(o.sellPrice),money(o.fees),money(o.net)+" ("+Number(o.netPct).toFixed(3)+"%)"+(belowTarget?" · BELOW $1 TARGET":"")];
       tr.querySelectorAll("td").forEach((td,j)=>{td.textContent=vals[j];if(j===6)td.className=Number(o.net)>0?"positive":"negative";});
     });
   }
@@ -134,14 +134,15 @@
       const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
       $("online").textContent=(data.exchangesOnline||[]).length+"/4";
       const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
-      $("count").textContent=qualified.length+" meet $1 target";
+      const visible=qualified.length?qualified:(data.results||[]).map(r=>r.best).filter(Boolean).sort((a,b)=>Number(b.net)-Number(a.net)).slice(0,10);
+      $("count").textContent=qualified.length?qualified.length+" meet $1 target":visible.length+" estimates below $1 target";
       $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
-      renderRows(qualified);
+      renderRows(visible,qualified.length===0);
       const marketCounts={Binance:0,Bybit:0,OKX:0,MEXC:0};
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
-      let note=(data.notice||"Read-only estimates only.")+" Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" pairs meet the target.";
+      let note=(data.notice||"Read-only estimates only.")+(qualified.length?" Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" pairs meet the target.":" No pair currently meets the $1.00 net-profit target. The table shows best estimates for diagnosis only; they are NOT trade signals.");
       if(data.binanceWebSocketConnected)note+=" Binance WebSocket stream connected; "+(data.binanceWebSocketBooks||0)+" pair order books cached.";
       else note+=" Binance WebSocket stream is connecting or reconnecting; Binance pairs without fresh stream data are excluded.";
       if(data.errors?.length)note+=" Exchange errors: "+data.errors.slice(0,5).map(e=>e.symbol+" "+e.exchange+": "+e.message).join(" | ");
@@ -156,10 +157,11 @@
     const data=await response.json();if(!response.ok)throw new Error(data.error||"Scan failed.");
     $("online").textContent=(data.markets||[]).length+"/4";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
     const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
-    renderRows(qualified.map(o=>({...o,symbol})));
+    const visible=qualified.length?qualified:(data.bestEstimate?[{...data.bestEstimate,symbol}]:[]);
+    renderRows(visible,qualified.length===0);
     $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
     [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
-    setStatus(data.notice+ " Showing only opportunities with at least $1.00 estimated net profit after both trading fees. "+qualified.length+" opportunity/opportunities meet the target. "+(data.errors||[]).join("; "));
+    setStatus(data.notice+ (qualified.length?" "+qualified.length+" opportunity/opportunities meet the $1 target.":" No opportunity meets the $1 target. Showing the best estimate for diagnosis only; it is NOT a trade signal.")+" "+(data.errors||[]).join("; "));
   }
   window.addEventListener("icha:session-ready",()=>{customerPnlState();});
   function init(){
