@@ -196,6 +196,7 @@ const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
 const EXCHANGES = [binance, bybit, okx, mexc];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 0.01;
+const PAPER_MIN_NET_PROFIT_PCT = 0.10; // Require at least 0.10% net after fees and the slippage reserve.
 const PAPER_MIN_START_CAPITAL_USDT = 50;
 const PAPER_DAILY_LOSS_LIMIT_USDT = 2;
 const PAPER_DAILY_TIME_ZONE = "Africa/Lagos";
@@ -207,7 +208,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v11";
+const PAPER_BUILD_VERSION = "2026-12-09-multi-coin-paper-execution-v12";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1013,7 +1014,7 @@ function customerPaperSnapshot(row) {
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"ALL_SUPPORTED_PAIRS",executionPairs:Object.keys(a.holdings||{}),
     safety:{dailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,maxDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
-      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
+      minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
     note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used. All supported pairs are eligible for paper execution when virtual balances and risk checks allow."};
 }
@@ -1111,7 +1112,7 @@ async function customerPaperExecute(account,results,state) {
     routes.sort((a,b)=>b.net-a.net);
     const best=routes[0];
     if(!best)continue;
-    const minNet=Math.min(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*0.001);
+    const minNet=Math.max(PAPER_MIN_NET_PROFIT_USDT,best.bought.quote*(PAPER_MIN_NET_PROFIT_PCT/100));
     if(best.net<minNet)continue;
     const {buy,sell,bought,sold,buyFee,sellFee,pnl,reserve}=best,q=bought.base;
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
