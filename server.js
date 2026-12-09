@@ -206,7 +206,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 1;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-08-customer-data-isolation-v1";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-pnl-accuracy-v2";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -966,12 +966,18 @@ function customerPaperSnapshot(row) {
   const a=row?.account||{},trades=Array.isArray(a.trades)?a.trades:[];
   const realizedProfit=trades.reduce((n,t)=>n+Math.max(0,Number(t.netPnl)||0),0);
   const realizedLoss=trades.reduce((n,t)=>n+Math.max(0,-(Number(t.netPnl)||0)),0);
-  const equity=Number.isFinite(Number(a.dailyRisk?.lastEquity))?Number(a.dailyRisk.lastEquity):null;
+  const hasEquity=a.dailyRisk?.lastEquity!==null&&a.dailyRisk?.lastEquity!==undefined&&Number.isFinite(Number(a.dailyRisk.lastEquity));
+  const equity=hasEquity?Number(a.dailyRisk.lastEquity):null;
+  const netRealizedPnl=trades.reduce((n,t)=>n+(Number(t.netPnl)||0),0);
+  const initialCapital=Number(a.initialCapital)||0;
+  const totalPnl=equity===null?null:equity-initialCapital;
+  const dailyStart=a.dailyRisk?.startingEquity;
+  const dailyMarkToMarketPnl=dailyStart===null||dailyStart===undefined||equity===null?null:equity-Number(dailyStart);
   return {initialized:!!(a.initialCapital&&a.cash&&a.coin),mode:"CUSTOMER PAPER ONLY",
     scannerEnabled:!!row?.scanner_enabled,scannerStopped:row?.scanner_stopped!==false,
-    initialCapital:a.initialCapital??null,cash:a.cash||{},coin:a.coin||{},realizedPnl:Number(a.realizedPnl)||0,
-    realizedProfit,realizedLoss,totalEquity:equity,totalPnl:equity===null?null:equity-Number(a.initialCapital||0),
-    unrealizedPnl:equity===null?null:(equity-Number(a.initialCapital||0))-Number(a.realizedPnl||0),
+    initialCapital:a.initialCapital??null,cash:a.cash||{},coin:a.coin||{},realizedPnl:netRealizedPnl,
+    realizedProfit,realizedLoss,closedTradesCount:trades.length,totalEquity:equity,totalPnl,
+    unrealizedPnl:totalPnl===null?null:totalPnl-netRealizedPnl,dailyMarkToMarketPnl,
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"BTCUSDT",
