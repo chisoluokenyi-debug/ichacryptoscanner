@@ -666,13 +666,13 @@ async function executeAutoPaperBTC(markets) {
   paperAccount.cash[buy.exchange]-=bought.quote+buyFee;
   paperAccount.coin[buy.exchange]=(paperAccount.coin[buy.exchange]||0)+quantity;
   paperAccount.coin[sell.exchange]-=quantity;
-  paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee;
+  paperAccount.cash[sell.exchange]=(paperAccount.cash[sell.exchange]||0)+sold.quote-sellFee-best.slippageReserve;
   if(paperAccount.cash[buy.exchange]<-1e-8||paperAccount.coin[sell.exchange]<-1e-10){
     paperAccount=beforeTrade;
     return {skipped:"Safety lock: trade would create a negative virtual balance."};
   }
-  paperAccount.realizedPnl+=pnl;
-  const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:pnl,netAfterReserve:best.netAfterReserve,netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true};
+  paperAccount.realizedPnl+=best.netAfterReserve;
+  const trade={id:paperAccount.trades.length+1,at:new Date().toISOString(),symbol:"BTCUSDT",buy:buy.exchange,sell:sell.exchange,quantity,buyAverage:bought.quote/quantity,sellAverage:sold.quote/quantity,buyFee,sellFee,netPnl:best.netAfterReserve,netAfterReserve:best.netAfterReserve,slippageReserveUsdt:best.slippageReserve,netPercent:best.netAfterReserve/bought.quote*100,notionalUsdt:bought.quote,automatic:true,mode:"PAPER"};
   paperAccount.trades.unshift(trade);paperAuto.lastTrade=trade;
   const afterRisk=updatePaperRisk(markets);
   if(!afterRisk.ok){paperAuto.enabled=false;paperAuto.autoStartBlocked=true;}
