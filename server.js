@@ -1005,7 +1005,7 @@ function customerPaperSnapshot(row) {
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
     note:"Virtual simulation only. No customer deposits, exchange API keys or real orders are used. All supported pairs are eligible for paper execution when virtual balances and risk checks allow."};
 }
-async function initializeCustomerPaperAccount(capital,results) {
+function initializeCustomerPaperAccount(capital,results) {
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)
     throw new Error("Starting paper balance must be at least $50 USDT.");
   const usable=(Array.isArray(results)?results:[]).filter(r=>Array.isArray(r.markets)&&r.markets.length>=2&&r.markets.every(m=>Number(m.bid)>0&&Number(m.ask)>0));
