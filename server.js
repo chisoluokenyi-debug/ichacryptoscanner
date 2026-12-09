@@ -208,7 +208,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 5;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-balanced-paper-portfolio-v13";
+const PAPER_BUILD_VERSION = "2026-12-09-funded-route-execution-pnl-v14";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1099,9 +1099,13 @@ async function customerPaperExecute(account,results,state) {
   // Do not pre-filter by the fixed $5 scanner estimate. A coin can have insufficient
   // depth for a full $5 scan while still supporting a smaller, fully fillable paper order.
   // Recheck every pair with at least two live venues using fresh order-book depth.
-  const candidates=(results||[]).filter(r=>r&&r.symbol&&Array.isArray(r.markets)&&r.markets.length>=2);
+  // Execute only symbols that actually have virtual inventory. All configured pairs
+  // are still scanned above; unfunded symbols remain visible as scan-only opportunities.
+  const fundedSymbols=new Set(Array.isArray(account.activeSymbols)&&account.activeSymbols.length
+    ? account.activeSymbols : Object.keys(account.holdings||{}));
+  const candidates=(results||[]).filter(r=>r&&fundedSymbols.has(r.symbol)&&Array.isArray(r.markets)&&r.markets.length>=2);
   const diagnostics={pairsConsidered:candidates.length,liveVenuePairs:0,spreadRejected:0,priceMoveRejected:0,
-    unfundedRoutes:0,depthRejected:0,profitableRoutes:0,belowProfitThreshold:0,selectedSymbols:Object.keys(account.holdings||{})};
+    unfundedRoutes:0,depthRejected:0,profitableRoutes:0,belowProfitThreshold:0,selectedSymbols:[...fundedSymbols]};
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
   for(const candidate of candidates){
     const symbol=candidate.symbol,marketResult=await getPaperMarkets(symbol),markets=marketResult.markets;
@@ -1145,14 +1149,17 @@ async function customerPaperExecute(account,results,state) {
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
        Number(account.holdings?.[symbol]?.[sell.exchange]||0)+1e-12<q)continue;
     account.cash[buy.exchange]-=bought.quote+buyFee;
-    account.cash[sell.exchange]=(Number(account.cash[sell.exchange])||0)+sold.quote-sellFee;
+    // Treat the slippage reserve as a conservative simulated execution cost so
+    // cash, realized P&L, trade history and the displayed equity use the same net.
+    account.cash[sell.exchange]=(Number(account.cash[sell.exchange])||0)+sold.quote-sellFee-reserve;
     account.holdings[symbol][buy.exchange]=(Number(account.holdings[symbol][buy.exchange])||0)+q;
     account.holdings[symbol][sell.exchange]-=q;
-    account.realizedPnl=(Number(account.realizedPnl)||0)+pnl;
+    const netAfterReserve=pnl-reserve;
+    account.realizedPnl=(Number(account.realizedPnl)||0)+netAfterReserve;
     const trade={id:crypto.randomUUID(),at:new Date().toISOString(),symbol,buy:buy.exchange,sell:sell.exchange,
-      quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:pnl,
-      grossPnl:sold.quote-bought.quote,slippageReserveUsdt:reserve,netAfterReserve:best.net,
-      netPercent:pnl/bought.quote*100,notionalUsdt:bought.quote,automatic:true,mode:"PAPER"};
+      quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:netAfterReserve,
+      grossPnl:sold.quote-bought.quote,slippageReserveUsdt:reserve,netAfterReserve,
+      netPercent:netAfterReserve/bought.quote*100,notionalUsdt:bought.quote,automatic:true,mode:"PAPER"};
     account.trades.unshift(trade);state.lastTrade=trade;state.executionDiagnostics={...diagnostics,executed:true};
     const after=customerPaperRisk(account,results);
     return after.stopped?{trade,stopped:true,skipped:after.reason}:{trade};
