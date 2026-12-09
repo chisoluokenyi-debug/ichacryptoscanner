@@ -206,7 +206,7 @@ const PAPER_MAX_AUTO_TRADE_USDT = 1;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-paper-pnl-accuracy-v2";
+const PAPER_BUILD_VERSION = "2026-12-09-paper-pnl-accuracy-v3";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -465,11 +465,17 @@ function paperSnapshot() {
   const trades = Array.isArray(paperAccount.trades) ? paperAccount.trades : [];
   const realizedProfit = trades.reduce((sum,t)=>sum+Math.max(0,Number(t.netPnl)||0),0);
   const realizedLoss = trades.reduce((sum,t)=>sum+Math.max(0,-(Number(t.netPnl)||0)),0);
-  const totalEquity = Number.isFinite(Number(paperAccount.dailyRisk?.lastEquity)) ? Number(paperAccount.dailyRisk.lastEquity) : null;
+  const realizedPnl = trades.reduce((sum,t)=>sum+(Number(t.netPnl)||0),0);
+  const lastEquity = paperAccount.dailyRisk?.lastEquity;
+  const hasEquity = lastEquity !== null && lastEquity !== undefined && Number.isFinite(Number(lastEquity));
+  const totalEquity = hasEquity ? Number(lastEquity) : null;
+  const initialCapital = Number(paperAccount.initialCapital)||0;
+  const totalPnl = totalEquity===null ? null : totalEquity-initialCapital;
   return {...paperRiskStatus(),initialized:true,mode:"PAPER ONLY",symbol:paperAccount.symbol,
     exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.coin,
-    initialCapital:paperAccount.initialCapital,realizedPnl:paperAccount.realizedPnl,realizedProfit,realizedLoss,
-    totalEquity,totalPnl:totalEquity===null?null:totalEquity-Number(paperAccount.initialCapital||0),
+    initialCapital:paperAccount.initialCapital,realizedPnl,realizedProfit,realizedLoss,
+    closedTradesCount:trades.length,totalEquity,totalPnl,
+    unrealizedPnl:totalPnl===null?null:totalPnl-realizedPnl,
     trades,startedAt:paperAccount.startedAt,
     persistenceEnabled:paperLedgerReady,
     persistence:paperLedgerStatus(),
