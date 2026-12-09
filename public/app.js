@@ -64,6 +64,36 @@
     ].forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===5)td.className=Number(tr.netPnl)>0?"positive":"negative";row.appendChild(td);});tbody.appendChild(row);});
     t.appendChild(tbody);table.appendChild(t);box.appendChild(table);
   }
+  function renderDailyEarnings(trades){
+    const box=$("daily-earnings-history");if(!box)return;
+    box.replaceChildren();
+    const heading=document.createElement("h4");heading.textContent="Daily earnings history (Nigeria time)";box.appendChild(heading);
+    const days=new Map();
+    for(const trade of (Array.isArray(trades)?trades:[])){
+      if(!trade.at)continue;
+      const key=localDayKey(new Date(trade.at));
+      if(!days.has(key))days.set(key,{date:key,profit:0,loss:0,net:0,fees:0,trades:0,wins:0,losses:0});
+      const day=days.get(key),pnl=Number(trade.netPnl)||0;
+      day.trades++;day.net+=pnl;day.profit+=Math.max(0,pnl);day.loss+=Math.max(0,-pnl);
+      day.fees+=Number(trade.buyFee||0)+Number(trade.sellFee||0);
+      if(pnl>0)day.wins++;else if(pnl<0)day.losses++;
+    }
+    if(!days.size){const p=document.createElement("p");p.className="notice";p.textContent="No completed paper trades recorded yet. Daily realized earnings will appear here after trades close.";box.appendChild(p);return;}
+    const wrap=document.createElement("div");wrap.className="table-wrap";const table=document.createElement("table");
+    const head=document.createElement("thead"),hr=document.createElement("tr");
+    ["DATE (WAT)","TRADES","WINS / LOSSES","PROFIT","LOSS","NET EARNINGS","FEES"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});head.appendChild(hr);table.appendChild(head);
+    const body=document.createElement("tbody");
+    [...days.values()].sort((a,b)=>b.date.localeCompare(a.date)).forEach(day=>{
+      const row=document.createElement("tr");
+      [day.date,String(day.trades),day.wins+" / "+day.losses,money(day.profit),money(day.loss),money(day.net),money(day.fees)].forEach((v,i)=>{
+        const td=document.createElement("td");td.textContent=v;
+        if(i===5)td.className=day.net>0?"positive":day.net<0?"negative":"";
+        row.appendChild(td);
+      });
+      body.appendChild(row);
+    });
+    table.appendChild(body);wrap.appendChild(table);box.appendChild(wrap);
+  }
   async function customerPnlState(){
     ensureCustomerPaperControls();
     const token=customerToken();if(!token)return;
@@ -105,6 +135,7 @@
       const last=$("customer-paper-last-scan");if(last)last.textContent=d.scannerState?.lastScanAt?new Date(d.scannerState.lastScanAt).toLocaleTimeString():"Waiting";
       if($("customer-paper-capital")&&d.initialCapital)$("customer-paper-capital").value=d.initialCapital;
       renderCustomerTrades(trades);
+      renderDailyEarnings(trades);
     }catch(error){const status=$("paper-pnl-status");if(status)status.textContent=error.message||"Personal paper P&L temporarily unavailable.";}
   }
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
