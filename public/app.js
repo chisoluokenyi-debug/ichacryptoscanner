@@ -41,15 +41,18 @@
     $("customer-paper-reset").addEventListener("click",()=>customerPaperAction("reset"));
   }
   async function customerPaperAction(action){
-    const state=$("customer-paper-state"),buttons=["customer-paper-start","customer-paper-stop","customer-paper-reset"].map($);
-    buttons.forEach(b=>{if(b)b.disabled=true;});
+    const state=$("customer-paper-state"),button=$(action==="start"?"customer-paper-start":action==="stop"?"customer-paper-stop":"customer-paper-reset");
+    if(!button||button.dataset.busy==="1")return;
+    button.dataset.busy="1";button.disabled=true;
+    const original=button.textContent;button.textContent=action==="start"?"Starting…":action==="stop"?"Stopping…":"Resetting…";
     try{
       const body=action==="stop"?{}:{initialCapital:Number($("customer-paper-capital")?.value||50)};
       const d=await customerRequest("/api/customer/paper/"+action,"POST",body);
-      if(state)state.textContent=action==="start"?"Your personal paper scanner is running. It checks every five minutes.":action==="stop"?"Your personal scanner has stopped.":"Your personal virtual account has been reset and is stopped.";
-      await customerPnlState();
+      if(state)state.textContent=action==="start"?"Scanner started. The first scan is being queued.":action==="stop"?(d.stopping?"Stop requested. The current scan will safely finish stopping.":"Your personal scanner has stopped."):"Your virtual account has been reset and is stopped.";
+      // Do not hold the controls hostage while the separate P&L/history refresh runs.
+      Promise.resolve().then(()=>customerPnlState()).catch(()=>{});
     }catch(e){if(state)state.textContent=e.message||"Action failed.";}
-    finally{buttons.forEach(b=>{if(b)b.disabled=false;});}
+    finally{button.dataset.busy="0";button.disabled=false;button.textContent=original;}
   }
   function renderCustomerTrades(trades){
     const box=$("customer-paper-history");if(!box)return;
