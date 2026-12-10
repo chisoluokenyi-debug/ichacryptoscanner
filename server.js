@@ -1591,7 +1591,17 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
     if(!requestId||requestId.length<16) return res.status(400).json({error:"A valid order request ID is required."});
     const orderLinkId="icha"+requestId;
     const previous=await testnetOrderRow(uid,orderLinkId);
-    if(previous) return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already submitted; no duplicate order was sent."});
+    if(previous){
+      if(String(previous.order_id).startsWith("pending_")){
+        const savedCredentials=await loadVaultCredentials(uid,"bybit_testnet");
+        const remote=await bybitTestnet.getOrderByLinkId(savedCredentials,previous.symbol,previous.order_link_id);
+        if(remote){
+          await updateTestnetOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty}});
+          return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,reconciled:true,order:await testnetOrderRow(uid,orderLinkId),message:"The previous Testnet submission was found and reconciled. No duplicate order was sent."});
+        }
+      }
+      return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already recorded; no duplicate order was sent. If it is still pending, refresh it shortly."});
+    }
     const credentials=await loadVaultCredentials(uid,"bybit_testnet");
     await bybitTestnet.verify(credentials);
     const placeholder="pending_"+orderLinkId;
@@ -1608,7 +1618,12 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
       await updateTestnetOrder(uid,orderLinkId,{status:"Rejected",response:{environment:"testnet",error:String(error.message||"Testnet rejected the order.").slice(0,300),bybitCode:error.bybitCode||null}});
       throw error;
     }
-    await updateTestnetOrder(uid,orderLinkId,{order_id:result.orderId,status:"Submitted",response:{environment:"testnet",orderId:result.orderId,orderLinkId:result.orderLinkId}});
+    try{
+      await updateTestnetOrder(uid,orderLinkId,{order_id:result.orderId,status:"Submitted",response:{environment:"testnet",orderId:result.orderId,orderLinkId:result.orderLinkId}});
+    }catch(saveError){
+      console.error("Testnet order accepted but local reconciliation is pending:",saveError.message||saveError);
+      return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"Bybit Testnet accepted the order, but the local history update is pending. Do not submit it again; refresh order history to reconcile."});
+    }
     const order=await testnetOrderRow(uid,orderLinkId);
     res.set("Cache-Control","no-store").json({ok:true,order,message:"Order accepted by Bybit Testnet. Acceptance does not mean it has filled; refresh its status."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not submit Testnet order."});}
