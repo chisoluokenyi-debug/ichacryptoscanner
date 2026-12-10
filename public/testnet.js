@@ -46,6 +46,23 @@
     }
     table.appendChild(body);wrap.appendChild(table);root.appendChild(wrap);
   }
+  async function refreshConnection() {
+    const data=await request("/api/customer/exchanges");
+    const item=(data.connections||[]).find(x=>x.exchange_id==="bybit_testnet");
+    if(!item){status("bybit-testnet-connection-status","No Bybit Testnet key connected.");return;}
+    const when=item.last_verified_at?new Date(item.last_verified_at).toLocaleString():"not verified";
+    status("bybit-testnet-connection-status","Bybit Testnet: "+item.connection_status+" · Last verified: "+when,item.connection_status==="verified");
+  }
+  async function disconnect() {
+    const button=$("bybit-testnet-disconnect");
+    if(!window.confirm("Disconnect your saved Bybit Testnet API key from ICHA Crypto Scanner?"))return;
+    button.disabled=true;
+    try{
+      await request("/api/customer/exchanges/bybit-testnet","DELETE");
+      status("bybit-testnet-connection-status","Bybit Testnet API key disconnected.");
+    }catch(error){status("bybit-testnet-connection-status",error.message);}
+    finally{button.disabled=false;}
+  }
   async function refreshOrders() {
     const data=await request("/api/customer/testnet/bybit/orders");
     renderOrders(data.orders||[]);
@@ -107,11 +124,12 @@
   function init() {
     $("bybit-testnet-connect-form")?.addEventListener("submit",connect);
     $("bybit-testnet-verify-saved")?.addEventListener("click",verifySaved);
+    $("bybit-testnet-disconnect")?.addEventListener("click",disconnect);
     $("bybit-testnet-order-form")?.addEventListener("submit",placeOrder);
     $("bybit-testnet-orders-refresh")?.addEventListener("click",()=>refreshOrders().catch(e=>status("bybit-testnet-order-status",e.message)));
     $("bybit-testnet-orders")?.addEventListener("click",handleOrderAction);
-    window.addEventListener("icha:session-ready",()=>refreshOrders().catch(()=>{}));
-    if(token())refreshOrders().catch(()=>{});
+    window.addEventListener("icha:session-ready",()=>{refreshConnection().catch(()=>{});refreshOrders().catch(()=>{});});
+    if(token()){refreshConnection().catch(()=>{});refreshOrders().catch(()=>{});}
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();
