@@ -1559,15 +1559,16 @@ app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
     if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
     const credentials=await loadVaultCredentials(req.customer.id,"bybit");
     const verification=await bybitLive.verify(credentials);
-    const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
     const symbol=String(req.query?.symbol||"BTCUSDT").toUpperCase();
     if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
     const instrument=await bybitLive.getInstrument(credentials,symbol);
-    const [usdt,base]=await Promise.all([
-      bybitLive.getBalance(credentials,"USDT",accountType),
-      bybitLive.getBalance(credentials,instrument.baseCoin,accountType)
+    const [buyQuota,sellQuota]=await Promise.all([
+      bybitLive.getSpotAvailable(credentials,symbol,"Buy"),
+      bybitLive.getSpotAvailable(credentials,symbol,"Sell")
     ]);
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",environment:"mainnet",spotTradingReady:true,accountType:verification.accountType,symbol,baseCoin:instrument.baseCoin,balances:{USDT:usdt,[instrument.baseCoin]:base},instrument,maxOrderNotionalUsdt:bybitLive.MAX_ORDER_NOTIONAL_USDT,maxAllocationPct:30,note:"Real Bybit Spot account. Displayed balances are live exchange balances; no order has been placed."});
+    const usdt={coin:"USDT",available:buyQuota.quoteAvailable};
+    const base={coin:instrument.baseCoin,available:sellQuota.baseAvailable};
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",environment:"mainnet",spotTradingReady:true,accountType:verification.accountType,symbol,baseCoin:instrument.baseCoin,balances:{USDT:usdt,[instrument.baseCoin]:base},instrument,maxOrderNotionalUsdt:bybitLive.MAX_ORDER_NOTIONAL_USDT,maxAllocationPct:30,note:"Available balances are Bybit's actual non-borrowed Spot trading quota for this pair. No order has been placed."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not read the Bybit live account."});}
 });
 app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
@@ -1607,13 +1608,14 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
     if(notional>bybitLive.MAX_ORDER_NOTIONAL_USDT) return res.status(400).json({error:"Initial live-order safety limit is 25 USDT per order."});
     if(instrument.minOrderAmt>0&&notional<instrument.minOrderAmt) return res.status(400).json({error:"Order value is below Bybit's minimum order amount for this pair."});
     const asset=side==="Buy"?"USDT":instrument.baseCoin;
-    const balance=await bybitLive.getBalance(credentials,asset,accountType);
+    const spotQuota=await bybitLive.getSpotAvailable(credentials,symbol,side);
+    const available=spotQuota.available;
     const required=side==="Buy"?notional:qty;
-    const allocationCap=balance.available*0.30;
-    if(required>balance.available+1e-10) return res.status(400).json({error:"Insufficient available "+asset+" balance on Bybit. ICHA does not move funds between exchanges."});
-    if(required>allocationCap+1e-10) return res.status(400).json({error:"This order exceeds the 30% maximum allocation of your available "+asset+" balance."});
+    const allocationCap=available*0.30;
+    if(required>available+1e-10) return res.status(400).json({error:"Insufficient non-borrowed Spot "+asset+" balance on Bybit. ICHA does not borrow or move funds between exchanges."});
+    if(required>allocationCap+1e-10) return res.status(400).json({error:"This order exceeds the 30% maximum allocation of your actual available Spot "+asset+" balance."});
     const placeholder="pending_"+orderLinkId;
-    await saveLiveOrderIntent(uid,{user_id:uid,exchange:"bybit",order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,allocationCap,availableBalance:balance.available}});
+    await saveLiveOrderIntent(uid,{user_id:uid,exchange:"bybit",order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,allocationCap,availableBalance:available}});
     let result;
     try{
       result=await bybitLive.placeLimitOrder(credentials,{symbol,side,qty,price,orderLinkId});
