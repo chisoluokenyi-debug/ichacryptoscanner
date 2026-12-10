@@ -1642,11 +1642,12 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/refresh",customerAuth,
   try{
     const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row) return res.status(404).json({error:"Testnet order not found."});
-    if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"Order submission is still being reconciled. Try again shortly."});
     const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
-    const remote=await bybitTestnet.getOrder(credentials,row.symbol,row.order_id);
-    if(remote) await updateTestnetOrder(req.customer.id,row.order_link_id,{status:String(remote.orderStatus||row.status),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee,updatedTime:remote.updatedTime}});
-    res.set("Cache-Control","no-store").json({ok:true,order:await testnetOrderRow(req.customer.id,row.order_link_id),remote});
+    const remote=String(row.order_id).startsWith("pending_")
+      ? await bybitTestnet.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
+      : await bybitTestnet.getOrder(credentials,row.symbol,row.order_id);
+    if(remote) await updateTestnetOrder(req.customer.id,row.order_link_id,{order_id:remote.orderId,status:String(remote.orderStatus||row.status),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee,updatedTime:remote.updatedTime}});
+    res.set("Cache-Control","no-store").json({ok:true,order:await testnetOrderRow(req.customer.id,row.order_link_id),remote,message:remote?"Order status reconciled from Bybit Testnet.":"Bybit Testnet has not returned this order yet; try again shortly."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not refresh Testnet order."});}
 });
 
