@@ -1667,6 +1667,13 @@ app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not read the Bybit live account."});}
 });
 app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
+  // Mainnet order submission is disabled by default until a full live-trading
+  // safety review and explicit owner authorization have been completed.
+  if (process.env.LIVE_BYBIT_ORDER_SUBMISSION_ENABLED !== "true") {
+    return res.status(423).set("Cache-Control","no-store").json({
+      error:"Real-money order submission is temporarily disabled for customer safety. Your exchange funds remain on Bybit. Paper and Testnet trading are unaffected."
+    });
+  }
   const uid=req.customer.id;
   try{
     if(req.body?.confirmRealMoney!==true) return res.status(400).json({error:"Explicit real-money order confirmation is required."});
