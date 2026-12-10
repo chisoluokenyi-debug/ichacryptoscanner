@@ -19,7 +19,7 @@ test("verification uses Bybit Testnet and requires SpotTrade without withdrawal 
   assert.match(requestedUrl, /^https:\/\/api-testnet\.bybit\.com\//);
   assert.equal(result.spotTradeEnabled, true);
   assert.equal(result.readOnly, false);
-  assert.equal(result.apiKeyLast4, "E_123");
+  assert.equal(result.apiKeyLast4, "_123");
 });
 
 test("verification rejects keys with withdrawal permission", async () => {
