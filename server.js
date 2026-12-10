@@ -814,6 +814,17 @@ function encryptSecret(value) {
   return {v:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),data:data.toString("base64")};
 }
 
+function decryptSecret(envelope) {
+  const key = vaultConfig();
+  if (!key) throw new Error("Exchange vault encryption is not configured.");
+  if (!envelope || envelope.v !== 1 || !envelope.iv || !envelope.tag || !envelope.data)
+    throw new Error("Saved exchange credentials have an unsupported format.");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(envelope.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(envelope.tag, "base64"));
+  const clear = Buffer.concat([decipher.update(Buffer.from(envelope.data, "base64")), decipher.final()]).toString("utf8");
+  return JSON.parse(clear);
+}
+
 
 /* Email-only customer registration. Accounts are confirmed server-side; no OTP is sent. */
 const registrationAttempts = new Map();
