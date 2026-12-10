@@ -1135,7 +1135,7 @@ function migrateCustomerPaperAccount(account,results) {
   migrated.dailyRisk=account.dailyRisk||null;
   return migrated;
 }
-async function customerPaperExecute(account,results,state) {
+async function customerPaperExecute(account,results,state,stopRequested=()=>false) {
   const risk=customerPaperRisk(account,results);
   if(risk.stopped)return {stopped:true,skipped:risk.reason};
   if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop is active; customer paper execution is locked."};
@@ -1292,9 +1292,7 @@ async function customerPaperRunCycle() {
           const risk=customerPaperRisk(account,results);
           if(risk.stopped){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError=risk.reason;}
           else {
-            state.customerStopRequested=customerPaperStopRequests.has(uid);
-          const outcome=await customerPaperExecute(account,results,state);
-          state.customerStopRequested=false;
+            const outcome=await customerPaperExecute(account,results,state,()=>customerPaperStopRequests.has(uid));
             state.lastError=outcome.skipped||null;
             state.tradesExecutedLastCycle=Array.isArray(outcome.trades)?outcome.trades.length:(outcome.trade?1:0);
             state.tradesExecutedTotal=(Number(state.tradesExecutedTotal)||0)+state.tradesExecutedLastCycle;
