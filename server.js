@@ -406,7 +406,7 @@ async function restorePaperAccount() {
     paperLedgerLastRestoreAt = new Date().toISOString();
     paperLedgerLastError = null;
     const account = rows?.[0]?.state?.account;
-    if (account && account.cash && account.coin && Array.isArray(account.trades)) {
+    if (account && account.cash && (account.coin || account.holdings) && Array.isArray(account.trades)) {
       paperAccount = account;
       paperLedgerLastSavedAt = rows[0].updated_at || null;
       const savedAuto = rows[0].state?.auto;
