@@ -93,20 +93,30 @@
     } catch(error){status(exchange,error.message||"Could not disconnect "+exchange.toUpperCase()+".");}
     finally{button.disabled=false;}
   }
-  function connectOther(exchange,event) {
+  async function connectOther(exchange,event) {
     event.preventDefault();
     const button=$(exchange+"-connect-submit");
     const apiKey=$(exchange+"-api-key")?.value.trim()||"";
     const secret=$(exchange+"-api-secret")?.value.trim()||"";
     const passphrase=exchange==="okx"?$("okx-passphrase")?.value||"":null;
     if(!apiKey||!secret||(exchange==="okx"&&!passphrase)){status(exchange,"Enter all required "+exchange.toUpperCase()+" API credentials.");return;}
-    if(!$(exchange+"-no-withdrawals")?.checked){status(exchange,"Confirm that withdrawals and transfers are disabled.");return;}
-    button.disabled=true;button.textContent="Encrypting and saving…";
-    status(exchange,"Saving encrypted credentials. Exchange verification is not enabled yet; no orders will be placed.");
-    request("/api/customer/exchanges/"+exchange,"POST",{apiKey,secret,passphrase})
-      .then(data=>{$(exchange+"-connect-form").reset();status(exchange,data.message+" Verification is still pending; this connection cannot place trades yet.",true);})
-      .catch(error=>status(exchange,error.message||"Could not save "+exchange.toUpperCase()+" connection."))
-      .finally(()=>{button.disabled=false;button.textContent="Save "+exchange.toUpperCase()+" connection";});
+    if(!$(exchange+"-no-withdrawals")?.checked){status(exchange,"Confirm the exchange permission warning before connecting.");return;}
+    button.disabled=true;button.textContent="Verifying securely…";
+    status(exchange,"Checking the exchange API permissions. No orders, transfers or withdrawals will be made.");
+    try {
+      const data=await request("/api/customer/exchanges/"+exchange+"/connect","POST",{apiKey,secret,passphrase});
+      $(exchange+"-connect-form").reset();
+      status(exchange,data.message+" Key: …"+data.apiKeyLast4+".",true);
+    } catch(error){status(exchange,error.message||"Could not verify "+exchange.toUpperCase()+" connection.");}
+    finally{button.disabled=false;button.textContent="Connect and verify "+exchange.toUpperCase();}
+  }
+  async function verifyOther(exchange) {
+    const button=$(exchange+"-verify-saved");button.disabled=true;
+    try {
+      const data=await request("/api/customer/exchanges/"+exchange+"/verify","POST",{});
+      status(exchange,data.message+" Key: …"+data.apiKeyLast4+".",true);
+    } catch(error){status(exchange,error.message||"Could not verify saved "+exchange.toUpperCase()+" connection.");}
+    finally{button.disabled=false;}
   }
   function init() {
     $("bybit-connect-form")?.addEventListener("submit",connectBybit);
@@ -116,6 +126,7 @@
     $("bitget-disconnect")?.addEventListener("click",()=>disconnect("bitget"));
     for(const exchange of ["binance","okx","mexc"]) {
       $(exchange+"-connect-form")?.addEventListener("submit",event=>connectOther(exchange,event));
+      $(exchange+"-verify-saved")?.addEventListener("click",()=>verifyOther(exchange));
       $(exchange+"-disconnect")?.addEventListener("click",()=>disconnect(exchange));
     }
     $("bybit-disconnect")?.addEventListener("click",()=>disconnect("bybit"));
