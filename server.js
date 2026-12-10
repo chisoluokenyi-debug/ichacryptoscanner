@@ -1415,7 +1415,17 @@ app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
     res.set("Cache-Control","no-store").json({connections:await r.json()});
   } catch(e){res.status(503).json({error:e.message});}
 });
+const bybitVerificationAttempts = new Map();
+function allowBybitVerification(userId) {
+  const now=Date.now(),recent=(bybitVerificationAttempts.get(userId)||[]).filter(time=>now-time<15*60*1000);
+  if(recent.length>=10) return false;
+  recent.push(now);
+  bybitVerificationAttempts.set(userId,recent);
+  return true;
+}
+
 app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many Bybit verification attempts. Wait 15 minutes and try again."});
   try {
     if(!vaultConfig()) return res.status(503).json({error:"Secure encryption is not configured. The connection was not saved."});
     const apiKey=typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"";
@@ -1434,6 +1444,7 @@ app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
 });
 
 app.post("/api/customer/exchanges/bybit/verify",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many Bybit verification attempts. Wait 15 minutes and try again."});
   try {
     const credentials=await loadVaultCredentials(req.customer.id,"bybit");
     const verification=await verifyBybitCredentials(credentials);
