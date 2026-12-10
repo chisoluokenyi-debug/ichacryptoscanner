@@ -1554,9 +1554,10 @@ app.post("/api/customer/exchanges/bitget/connect",customerAuth,async(req,res)=>{
     const credentials={apiKey:typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"",secret:typeof req.body?.secret==="string"?req.body.secret.trim():"",passphrase:typeof req.body?.passphrase==="string"?req.body.passphrase.trim():""};
     if(credentials.apiKey.length<8||credentials.secret.length<8||!credentials.passphrase||credentials.apiKey.length>512||credentials.secret.length>512||credentials.passphrase.length>256) return res.status(400).json({error:"Enter a valid Bitget API key, secret and passphrase."});
     const verification=await verifyBitgetCredentials(credentials);
+    const adapterVerification=await multiLive.verify("bitget",credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) return res.status(503).json({error:"Bitget verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your Bitget API key is verified and saved encrypted. No orders were placed. Manual Bitget Spot limit orders are available in the dedicated trading panel."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,...adapterVerification,message:"Your Bitget trading permission, Spot market support and balance access are verified; the encrypted key is saved. No order was placed."});
   } catch(error) { res.status(error.status||503).json({error:error.status===400?error.message:"Bitget verification is temporarily unavailable. Check the credentials and try again."}); }
 });
 app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
@@ -1564,9 +1565,10 @@ app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
   try {
     const credentials=await loadVaultCredentials(req.customer.id,"bitget");
     const verification=await verifyBitgetCredentials(credentials);
+    const adapterVerification=await multiLive.verify("bitget",credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) throw new Error("Could not update the verified Bitget connection status.");
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your saved Bitget API key is verified. No orders were placed. Manual Bitget Spot limit orders are available in the dedicated trading panel."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,...adapterVerification,message:"Your saved Bitget trading permission, Spot market support and balance access are verified. No order was placed."});
   } catch(error) { const status=error.status||(/No saved Bitget/.test(error.message)?404:503); res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bitget connection."}); }
 });
 app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
