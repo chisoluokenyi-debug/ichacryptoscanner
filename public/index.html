@@ -109,19 +109,19 @@
 <div class="panel"><h4>Binance</h4><form id="binance-connect-form" class="customer-auth" autocomplete="off">
 <label for="binance-api-key">API key</label><input id="binance-api-key" type="password" autocomplete="off" required maxlength="512">
 <label for="binance-api-secret">Secret key</label><input id="binance-api-secret" type="password" autocomplete="new-password" required maxlength="512">
-<label style="display:flex;gap:8px"><input id="binance-no-withdrawals" type="checkbox" required style="width:auto"> Withdrawals and transfers disabled</label>
-<button id="binance-connect-submit" type="submit">Save Binance connection</button></form><p id="binance-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="binance-disconnect" type="button" class="secondary">Disconnect Binance</button></div>
+<label style="display:flex;gap:8px"><input id="binance-no-withdrawals" type="checkbox" required style="width:auto"> I confirm this key has no withdrawal, transfer, margin or futures permissions</label>
+<button id="binance-connect-submit" type="submit">Connect and verify Binance</button></form><p id="binance-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="binance-verify-saved" type="button" class="secondary">Verify saved Binance key</button> <button id="binance-disconnect" type="button" class="secondary">Disconnect Binance</button></div>
 <div class="panel"><h4>OKX</h4><form id="okx-connect-form" class="customer-auth" autocomplete="off">
 <label for="okx-api-key">API key</label><input id="okx-api-key" type="password" autocomplete="off" required maxlength="512">
 <label for="okx-api-secret">Secret key</label><input id="okx-api-secret" type="password" autocomplete="new-password" required maxlength="512">
 <label for="okx-passphrase">API passphrase</label><input id="okx-passphrase" type="password" autocomplete="new-password" required maxlength="256">
-<label style="display:flex;gap:8px"><input id="okx-no-withdrawals" type="checkbox" required style="width:auto"> Withdrawals and transfers disabled</label>
-<button id="okx-connect-submit" type="submit">Save OKX connection</button></form><p id="okx-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="okx-disconnect" type="button" class="secondary">Disconnect OKX</button></div>
+<label style="display:flex;gap:8px"><input id="okx-no-withdrawals" type="checkbox" required style="width:auto"> I confirm this is a Read-only key with no Trade or Withdraw permission</label>
+<button id="okx-connect-submit" type="submit">Connect and verify OKX</button></form><p id="okx-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="okx-verify-saved" type="button" class="secondary">Verify saved OKX key</button> <button id="okx-disconnect" type="button" class="secondary">Disconnect OKX</button></div>
 <div class="panel"><h4>MEXC</h4><form id="mexc-connect-form" class="customer-auth" autocomplete="off">
 <label for="mexc-api-key">API key</label><input id="mexc-api-key" type="password" autocomplete="off" required maxlength="512">
 <label for="mexc-api-secret">Secret key</label><input id="mexc-api-secret" type="password" autocomplete="new-password" required maxlength="512">
-<label style="display:flex;gap:8px"><input id="mexc-no-withdrawals" type="checkbox" required style="width:auto"> Withdrawals and transfers disabled</label>
-<button id="mexc-connect-submit" type="submit">Save MEXC connection</button></form><p id="mexc-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="mexc-disconnect" type="button" class="secondary">Disconnect MEXC</button></div>
+<label style="display:flex;gap:8px"><input id="mexc-no-withdrawals" type="checkbox" required style="width:auto"> I confirm withdrawals and transfers are disabled for this API key</label>
+<button id="mexc-connect-submit" type="submit">Connect and verify MEXC</button></form><p id="mexc-connection-status" class="notice" aria-live="polite">Not connected.</p><button id="mexc-verify-saved" type="button" class="secondary">Verify saved MEXC key</button> <button id="mexc-disconnect" type="button" class="secondary">Disconnect MEXC</button></div>
 <div class="panel"><h4>Bitget</h4><form id="bitget-connect-form" class="customer-auth" autocomplete="off">
 <label for="bitget-api-key">API key</label><input id="bitget-api-key" type="password" autocomplete="off" required maxlength="512">
 <label for="bitget-api-secret">Secret key</label><input id="bitget-api-secret" type="password" autocomplete="new-password" required maxlength="512">
