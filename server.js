@@ -1880,7 +1880,7 @@ function allowMultiLiveVerify(userId) {
 }
 const MULTI_LIVE_EXCHANGES = new Set(["binance","okx","mexc","bitget"]);
 function multiLiveSymbol(input) {
-  const raw=String(input||"").trim().toUpperCase().replace(/\\s/g,"");
+  const raw=String(input||"").trim().toUpperCase().replace(/\s/g,"");
   if(raw.includes("/")) return raw;
   if(raw.endsWith("USDT") && raw.length>4) return raw.slice(0,-4)+"/USDT";
   return raw;
