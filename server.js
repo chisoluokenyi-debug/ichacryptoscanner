@@ -1078,7 +1078,7 @@ function initializeCustomerPaperAccount(capital,results) {
   // balance across 60 assets. Fund a capped set of the strongest observed routes.
   const cashBudget=capital*0.25,inventoryBudget=capital-cashBudget,markedAt=new Date().toISOString();
   for(const exchange of exchanges)cash[exchange]=cashBudget/exchanges.length;
-  const maxActiveSymbols=Math.max(1,Math.min(12,Math.floor(inventoryBudget/(exchanges.length*2.5))));
+  const maxActiveSymbols=Math.max(1,Math.min(12,usable.length,Math.floor(inventoryBudget/(exchanges.length*0.5))));
   const funded=usable.slice().sort((a,b)=>{
     const ap=Number(a.best?.netPct),bp=Number(b.best?.netPct);
     return (Number.isFinite(bp)?bp:-Infinity)-(Number.isFinite(ap)?ap:-Infinity);
@@ -1095,7 +1095,7 @@ function initializeCustomerPaperAccount(capital,results) {
   }
   const a={cash,holdings,lastMarks,initialCapital:capital,realizedPnl:0,trades:[],startedAt:new Date().toISOString(),
     feePercentPerSide:0.1,activeExchanges:exchanges,activeSymbols:funded.map(r=>r.symbol),
-    portfolioAllocationVersion:2,dailyRisk:null,
+    portfolioAllocationVersion:3,dailyRisk:null,
     accountRisk:{peakEquity:capital,stopped:false,stoppedAt:null}};
   const risk=customerPaperRisk(a,results);
   if(risk.stopped)throw new Error(risk.reason||"Initial portfolio risk baseline failed.");
@@ -1122,7 +1122,7 @@ function rebalanceCustomerPaperCash(account,results) {
   return {rebalanced:true,totalCashUsdt:total,exchanges:active};
 }
 function migrateCustomerPaperAccount(account,results) {
-  if(account?.portfolioAllocationVersion>=2&&account?.holdings&&Object.keys(account.holdings).length)return account;
+  if(account?.portfolioAllocationVersion>=3&&account?.holdings&&Object.keys(account.holdings).length)return account;
   const fee=Number(account?.feePercentPerSide||0.1)/100;
   let equity=0;
   if(account?.holdings&&Object.keys(account.holdings).length){
@@ -1142,10 +1142,11 @@ function migrateCustomerPaperAccount(account,results) {
   const migrated=initializeCustomerPaperAccount(equity,results);
   migrated.trades=Array.isArray(account.trades)?account.trades:[];
   migrated.realizedPnl=Number(account.realizedPnl)||0;
-  migrated.startedAt=account.startedAt||migrated.startedAt;
+  migrated.initialCapital=Number(account.initialCapital)||equity;
+   migrated.startedAt=account.startedAt||migrated.startedAt;
   migrated.feePercentPerSide=Number(account.feePercentPerSide)||0.1;
   migrated.accountRisk=account.accountRisk||migrated.accountRisk;
-  migrated.dailyRisk=account.dailyRisk||null;
+  migrated.dailyRisk=account.dailyRisk?.stopped?account.dailyRisk:null;
   return migrated;
 }
 async function customerPaperExecute(account,results,state,stopRequested=()=>false) {
