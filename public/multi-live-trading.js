@@ -83,7 +83,7 @@
       const tr=document.createElement("tr");
       for(const value of [order.symbol,order.side,order.qty,order.price,order.status]){const td=document.createElement("td");td.textContent=String(value??"—");tr.appendChild(td);}
       const td=document.createElement("td");
-      if(String(order.order_id||"").startsWith("pending_")||["Submitting","Unknown","PendingReconciliation"].includes(order.status)){const p=document.createElement("span");p.textContent="Check exchange app; submission uncertain";td.appendChild(p);}
+      if(String(order.order_id||"").startsWith("pending_")||["Submitting","Unknown","PendingReconciliation"].includes(order.status)){const p=document.createElement("span");p.textContent="Submission uncertain · ";td.appendChild(p);const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent="Reconcile";b.dataset.action="refresh";b.dataset.linkId=order.order_link_id;td.appendChild(b);}
       else if(!["closed","filled","canceled","cancelled","rejected","Cancelled","Filled","Rejected"].includes(String(order.status))){for(const [action,label] of [["refresh","Refresh"],["cancel","Cancel"]]){const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=label;b.dataset.action=action;b.dataset.linkId=order.order_link_id;b.style.marginRight="5px";td.appendChild(b);}}
       else td.textContent="—";
       tr.appendChild(td);tbody.appendChild(tr);
