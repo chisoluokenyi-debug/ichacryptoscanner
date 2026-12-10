@@ -1193,7 +1193,7 @@ async function customerPaperExecute(account,results,state) {
     if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated before simulated execution; no trade was recorded."};
     if(Number(account.cash[buy.exchange]||0)+1e-9<bought.quote+buyFee||
        Number(account.holdings?.[symbol]?.[sell.exchange]||0)+1e-12<q)continue;
-    account.cash[buy.exchange]-=bought.quote+buyFee;
+    account.cash[buy.exchange]=Math.max(0,Number((Number(account.cash[buy.exchange]||0)-bought.quote-buyFee).toFixed(12)));
     // Treat the slippage reserve as a conservative simulated execution cost so
     // cash, realized P&L, trade history and the displayed equity use the same net.
     account.cash[sell.exchange]=(Number(account.cash[sell.exchange])||0)+sold.quote-sellFee-reserve;
@@ -1277,10 +1277,21 @@ async function customerPaperRunCycle() {
   } catch(e){customerPaperLastCycleError=e.message||"Customer paper scheduler failed.";console.error(customerPaperLastCycleError);}
   finally{customerPaperCycleBusy=false;}
 }
-const customerPaperTimer=setInterval(()=>customerPaperRunCycle(),AUTO_SCAN_INTERVAL_MS);
-customerPaperTimer.unref?.();
-// Run one customer paper cycle shortly after each service start/wake; the regular five-minute timer continues afterward.
-const customerPaperStartupTimer=setTimeout(()=>customerPaperRunCycle(),15000);
+// Schedule the next customer cycle after the previous one finishes. A fixed
+// setInterval silently drops cycles whenever a full 60-pair scan takes longer
+// than five minutes; this keeps a predictable five-minute delay between cycles.
+let customerPaperTimer=null;
+function scheduleCustomerPaperCycle(){
+  if(customerPaperTimer)clearTimeout(customerPaperTimer);
+  customerPaperTimer=setTimeout(()=>{
+    customerPaperRunCycle().finally(scheduleCustomerPaperCycle);
+  },AUTO_SCAN_INTERVAL_MS);
+  customerPaperTimer.unref?.();
+}
+// Run once after startup/wake, then wait five minutes after each completed cycle.
+const customerPaperStartupTimer=setTimeout(()=>{
+  customerPaperRunCycle().finally(scheduleCustomerPaperCycle);
+},15000);
 customerPaperStartupTimer.unref?.();
 app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
   try{
