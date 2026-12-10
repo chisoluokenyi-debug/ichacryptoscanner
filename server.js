@@ -1969,7 +1969,7 @@ app.post("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
     await saveLiveOrderIntent(uid,{user_id:uid,exchange,order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,maxOrderNotionalUsdt:25,maxAllocationPct:30}});
     let placed;
     try{
-      placed=await multiLive.placeLimit(exchange,credentials,{symbol,side,qty,price});
+      placed=await multiLive.placeLimit(exchange,credentials,{symbol,side,qty,price,clientOrderId:requestId});
     }catch(error){
       const knownRejected=/AuthenticationError|PermissionDenied|InsufficientFunds|InvalidOrder|BadRequest|ArgumentsRequired|NotSupported/.test(String(error.name||""));
       await updateLiveOrder(uid,orderLinkId,{status:knownRejected?"Rejected":"Unknown",response:{environment:"mainnet",error:String(error.message||"Order outcome unknown").slice(0,300),reconciliationRequired:!knownRejected}});
