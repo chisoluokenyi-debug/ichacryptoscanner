@@ -1432,7 +1432,7 @@ async function loadVaultCredentials(userId,exchangeId) {
   const response=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
   if(!response.ok) throw new Error("Could not retrieve the saved exchange connection.");
   const rows=await response.json();
-  if(!Array.isArray(rows)||!rows[0]?.encrypted_credentials) throw new Error("No saved Bybit API connection was found.");
+  if(!Array.isArray(rows)||!rows[0]?.encrypted_credentials) throw new Error("No saved "+String(exchangeId).toUpperCase()+" API connection was found.");
   return decryptSecret(rows[0].encrypted_credentials);
 }
 
@@ -1469,10 +1469,17 @@ async function verifyBybitCredentials(credentials) {
     throw error;
   }
   const spotPermissions=Array.isArray(payload.result.permissions?.Spot)?payload.result.permissions.Spot:[];
+  const readOnly=Number(payload.result.readOnly)===1;
+  const spotTradeEnabled=spotPermissions.includes("SpotTrade");
+  if(readOnly||!spotTradeEnabled) {
+    const error=new Error("This Bybit API key must be active and have SpotTrade permission. Keep withdrawals and transfers disabled.");
+    error.status=400;
+    throw error;
+  }
   return {
     accountType:Number(payload.result.uta)===1?"UNIFIED":"BYBIT",
-    readOnly:Number(payload.result.readOnly)===1,
-    spotTradeEnabled:spotPermissions.includes("SpotTrade"),
+    readOnly,
+    spotTradeEnabled,
     apiKeyLast4:apiKey.slice(-4),
     verifiedAt:new Date().toISOString()
   };
