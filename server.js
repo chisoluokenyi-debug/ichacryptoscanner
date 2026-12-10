@@ -829,8 +829,9 @@ app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
 });
 
 
-/* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
+/* Customer accounts, encrypted exchange-key vault and permission-only verification endpoints. */
 const crypto = require("crypto");
+const exchangeVerification = require("./lib/customer-exchange-verification");
 const CUSTOMER_EXCHANGES = new Set(["binance","bybit","okx","mexc","bitget"]);
 function vaultConfig() {
   const key = process.env.EXCHANGE_ENCRYPTION_KEY || "";
@@ -1545,6 +1546,97 @@ async function verifyBitgetCredentials(credentials) {
   if(!["read-and-write","read_write"].includes(permType)||!permissions.includes("uta_trade")) { const error=new Error("This Bitget key must have read-and-write UTA trading permission, with withdrawals and transfers disabled."); error.status=400; throw error; }
   return {accountType:"UTA",spotTradeEnabled:true,apiKeyLast4:apiKey.slice(-4),permissions,verifiedAt:new Date().toISOString()};
 }
+
+async function verifyCustomerExchangeCredentials(exchange,credentials) {
+  const apiKey=String(credentials?.apiKey||"").trim();
+  const secret=String(credentials?.secret||"").trim();
+  if(!apiKey||!secret) { const e=new Error("API key and secret are required.");e.status=400;throw e; }
+  if(exchange==="binance") {
+    const query=exchangeVerification.binanceSignedQuery(Date.now(),secret);
+    const response=await fetch("https://api.binance.com/sapi/v1/account/apiRestrictions?"+query,{
+      method:"GET",headers:{"X-MBX-APIKEY":apiKey,"Accept":"application/json"},
+      cache:"no-store",signal:AbortSignal.timeout(10000)
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok||payload.code!==undefined) {
+      const e=new Error(response.status===429?"Binance is rate limiting verification. Wait and try again.":"Binance rejected the API credentials or account-read permission.");e.status=response.status===429?503:400;throw e;
+    }
+    const policy=exchangeVerification.validateBinanceApiRestrictions(payload);
+    return {...policy,apiKeyLast4:apiKey.slice(-4),verifiedAt:new Date().toISOString(),
+      message:"Binance API key verified. Withdrawals, transfers, margin and futures access are not permitted by ICHA's safety check. This connection is read-only; Binance Spot order execution is not enabled."};
+  }
+  if(exchange==="okx") {
+    const passphrase=String(credentials?.passphrase||"");
+    if(!passphrase) { const e=new Error("OKX API passphrase is required.");e.status=400;throw e; }
+    const timestamp=new Date().toISOString(),requestPath="/api/v5/account/config";
+    const signature=exchangeVerification.okxSignature(timestamp,"GET",requestPath,secret);
+    const response=await fetch("https://www.okx.com"+requestPath,{
+      method:"GET",headers:{"OK-ACCESS-KEY":apiKey,"OK-ACCESS-SIGN":signature,"OK-ACCESS-TIMESTAMP":timestamp,"OK-ACCESS-PASSPHRASE":passphrase,"Accept":"application/json"},
+      cache:"no-store",signal:AbortSignal.timeout(10000)
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok||payload.code!=="0"||!Array.isArray(payload.data)||!payload.data[0]) {
+      const e=new Error(response.status===429?"OKX is rate limiting verification. Wait and try again.":"OKX rejected the API key, secret or passphrase.");e.status=response.status===429?503:400;throw e;
+    }
+    const policy=exchangeVerification.validateOkxPermissions(payload.data[0].perm);
+    return {...policy,apiKeyLast4:apiKey.slice(-4),ipRestricted:!!String(payload.data[0].ip||"").trim(),verifiedAt:new Date().toISOString(),
+      message:"OKX API key verified with Read-only permission. Trade and Withdraw permissions are not accepted for this safe connection; no orders or transfers were made."};
+  }
+  if(exchange==="mexc") {
+    const query=exchangeVerification.mexcSignedQuery(Date.now(),secret);
+    const response=await fetch("https://api.mexc.com/api/v3/account?"+query,{
+      method:"GET",headers:{"X-MEXC-APIKEY":apiKey,"Accept":"application/json"},
+      cache:"no-store",signal:AbortSignal.timeout(10000)
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok) {
+      const e=new Error(response.status===429?"MEXC is rate limiting verification. Wait and try again.":"MEXC rejected the API credentials or account-read permission.");e.status=response.status===429?503:400;throw e;
+    }
+    const account=exchangeVerification.parseMexcAccount(payload);
+    return {...account,apiKeyLast4:apiKey.slice(-4),verifiedAt:new Date().toISOString(),
+      message:"MEXC credentials verified against your Spot account. MEXC does not expose the API key's trade scope in this response, so this connection is not approved for trading."};
+  }
+  const e=new Error("Unsupported exchange verification.");e.status=400;throw e;
+}
+const customerExchangeVerificationAttempts=new Map();
+function allowCustomerExchangeVerification(userId) {
+  const now=Date.now(),recent=(customerExchangeVerificationAttempts.get(userId)||[]).filter(t=>now-t<15*60*1000);
+  if(recent.length>=10)return false;
+  recent.push(now);customerExchangeVerificationAttempts.set(userId,recent);return true;
+}
+app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res,next)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!["binance","okx","mexc"].includes(exchange))return next();
+  if(!allowCustomerExchangeVerification(req.customer.id))return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
+  try {
+    if(!vaultConfig())return res.status(503).json({error:"Secure encryption is not configured. Nothing was saved."});
+    const credentials={apiKey:typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"",secret:typeof req.body?.secret==="string"?req.body.secret.trim():"",passphrase:typeof req.body?.passphrase==="string"?req.body.passphrase:""};
+    if(credentials.apiKey.length<8||credentials.secret.length<8||credentials.apiKey.length>512||credentials.secret.length>512||(exchange==="okx"&&(!credentials.passphrase||credentials.passphrase.length>256)))
+      return res.status(400).json({error:exchange==="okx"?"Enter a valid OKX API key, secret and passphrase.":"Enter a valid API key and secret."});
+    const verification=await verifyCustomerExchangeCredentials(exchange,credentials);
+    const saved=await vaultRequest("POST",req.customer.id,exchange,encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok)return res.status(503).json({error:exchange.toUpperCase()+" verified the key, but secure encrypted storage failed. Nothing was marked connected; please retry."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification});
+  } catch(error) {
+    res.status(error.status||503).json({error:error.status===400?error.message:"Exchange verification is temporarily unavailable. Check the key and try again."});
+  }
+});
+app.post("/api/customer/exchanges/:exchange/verify",customerAuth,async(req,res,next)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!["binance","okx","mexc"].includes(exchange))return next();
+  if(!allowCustomerExchangeVerification(req.customer.id))return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
+  try {
+    const credentials=await loadVaultCredentials(req.customer.id,exchange);
+    const verification=await verifyCustomerExchangeCredentials(exchange,credentials);
+    const saved=await vaultRequest("POST",req.customer.id,exchange,encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok)throw new Error("Could not update the verified connection status.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification});
+  } catch(error) {
+    const status=error.status||(/No saved/.test(error.message)?404:503);
+    res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved exchange connection."});
+  }
+});
+
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
   try {
     const base=process.env.SUPABASE_URL.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -1901,17 +1993,7 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/cancel",customerAuth,a
 });
 
 app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
-  try {
-    const exchange=req.params.exchange.toLowerCase();
-    if(!CUSTOMER_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported exchange."});
-    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption vault is not configured yet."});
-    const {apiKey,secret,passphrase}=req.body||{};
-    if(typeof apiKey!=="string"||typeof secret!=="string"||apiKey.length<8||secret.length<8||apiKey.length>512||secret.length>512||((exchange==="okx")&&(!passphrase||typeof passphrase!=="string"||passphrase.length>256))) return res.status(400).json({error:exchange==="okx"?"Enter API key, secret and OKX passphrase.":"Enter a valid API key and secret."});
-    const encrypted=encryptSecret({apiKey,secret,passphrase:passphrase||null});
-    const r=await vaultRequest("POST",req.customer.id,exchange,encrypted);
-    if(!r.ok) throw new Error("Supabase did not save the encrypted connection.");
-    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"saved",message:"Encrypted API credentials saved. Account verification is not yet enabled."});
-  } catch(e){res.status(503).json({error:e.message||"Could not save exchange connection."});}
+  return res.status(409).json({error:"Unverified credential storage is disabled. Use the Connect and verify button for this exchange."});
 });
 app.delete("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
   try {
