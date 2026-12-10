@@ -2,6 +2,7 @@ const express = require("express");
 const path = require("path");
 const bybitTestnet = require("./lib/bybit-testnet");
 const bybitLive = require("./lib/bybit-live");
+const multiLive = require("./lib/multi-live");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -1439,15 +1440,16 @@ async function vaultRequest(method,userId,exchangeId,encrypted,status="saved",ve
   return fetch(url+"?on_conflict=user_id,exchange_id",{method:"POST",headers:{...headers,Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
 }
 
-async function loadVaultCredentials(userId,exchangeId) {
+async function loadVaultCredentials(userId,exchangeId,requireVerified=false) {
   const base=(process.env.SUPABASE_URL||"").replace(/\/$/, "");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!base||!key) throw new Error("Secure customer exchange storage is not configured.");
-  const q=new URLSearchParams({select:"encrypted_credentials",user_id:"eq."+userId,exchange_id:"eq."+exchangeId,limit:"1"});
+  const q=new URLSearchParams({select:"encrypted_credentials,connection_status",user_id:"eq."+userId,exchange_id:"eq."+exchangeId,limit:"1"});
   const response=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
   if(!response.ok) throw new Error("Could not retrieve the saved exchange connection.");
   const rows=await response.json();
   if(!Array.isArray(rows)||!rows[0]?.encrypted_credentials) throw new Error("No saved "+String(exchangeId).toUpperCase()+" API connection was found.");
+  if(requireVerified && rows[0].connection_status!=="verified") throw new Error("Verify your "+String(exchangeId).toUpperCase()+" API connection before using live trading.");
   return decryptSecret(rows[0].encrypted_credentials);
 }
 
@@ -1552,9 +1554,10 @@ app.post("/api/customer/exchanges/bitget/connect",customerAuth,async(req,res)=>{
     const credentials={apiKey:typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"",secret:typeof req.body?.secret==="string"?req.body.secret.trim():"",passphrase:typeof req.body?.passphrase==="string"?req.body.passphrase.trim():""};
     if(credentials.apiKey.length<8||credentials.secret.length<8||!credentials.passphrase||credentials.apiKey.length>512||credentials.secret.length>512||credentials.passphrase.length>256) return res.status(400).json({error:"Enter a valid Bitget API key, secret and passphrase."});
     const verification=await verifyBitgetCredentials(credentials);
+    const adapterVerification=await multiLive.verify("bitget",credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) return res.status(503).json({error:"Bitget verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your Bitget API key is verified and saved encrypted. No orders were placed; live Bitget order execution is not enabled yet."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,...adapterVerification,message:"Your Bitget trading permission, Spot market support and balance access are verified; the encrypted key is saved. No order was placed."});
   } catch(error) { res.status(error.status||503).json({error:error.status===400?error.message:"Bitget verification is temporarily unavailable. Check the credentials and try again."}); }
 });
 app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
@@ -1562,9 +1565,10 @@ app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
   try {
     const credentials=await loadVaultCredentials(req.customer.id,"bitget");
     const verification=await verifyBitgetCredentials(credentials);
+    const adapterVerification=await multiLive.verify("bitget",credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) throw new Error("Could not update the verified Bitget connection status.");
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your saved Bitget API key is verified. No orders were placed; live Bitget order execution is not enabled yet."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,...adapterVerification,message:"Your saved Bitget trading permission, Spot market support and balance access are verified. No order was placed."});
   } catch(error) { const status=error.status||(/No saved Bitget/.test(error.message)?404:503); res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bitget connection."}); }
 });
 app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
@@ -1615,8 +1619,10 @@ async function updateLiveOrder(userId,orderLinkId,patch){
   const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{method:"PATCH",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({...patch,updated_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
   if(!r.ok) throw new Error("Could not update your live order record.");
 }
-async function liveOrderHistory(userId){
-  const q=new URLSearchParams({select:"id,exchange,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+userId,order:"created_at.desc",limit:"50"});
+async function liveOrderHistory(userId,exchange=null){
+  const filters={select:"id,exchange,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+userId,order:"created_at.desc",limit:"50"};
+  if(exchange) filters.exchange="eq."+exchange;
+  const q=new URLSearchParams(filters);
   const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
   if(!r.ok) throw new Error("Could not load your live order history.");
   return r.json();
@@ -1628,7 +1634,7 @@ async function saveLiveOrderIntent(uid,order){
 app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
   try{
     if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const verification=await bybitLive.verify(credentials);
     const symbol=String(req.query?.symbol||"BTCUSDT").toUpperCase();
     if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
@@ -1659,7 +1665,7 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
     const previous=await liveOrderRow(uid,orderLinkId);
     if(previous){
       if(["Submitting","Unknown","PendingReconciliation"].includes(previous.status)){
-        const saved=await loadVaultCredentials(uid,"bybit");
+        const saved=await loadVaultCredentials(uid,"bybit",true);
         const remote=await bybitLive.getOrderByLinkId(saved,previous.symbol,previous.order_link_id);
         if(remote){
           await updateLiveOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"mainnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee}});
@@ -1669,7 +1675,7 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
       const pendingReconciliation=["Submitting","Unknown","PendingReconciliation"].includes(previous.status);
       return res.status(pendingReconciliation?202:200).set("Cache-Control","no-store").json({ok:true,duplicate:true,pendingReconciliation,order:previous,message:pendingReconciliation?"The earlier request may have reached Bybit, but its status is not confirmed yet. Do not submit another order; use Reconcile in the order history.":"This order request was already recorded. No duplicate real-money order was sent."});
     }
-    const credentials=await loadVaultCredentials(uid,"bybit");
+    const credentials=await loadVaultCredentials(uid,"bybit",true);
     const verification=await bybitLive.verify(credentials);
     const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
     const instrument=await bybitLive.getInstrument(credentials,symbol);
@@ -1715,7 +1721,7 @@ app.post("/api/customer/live/bybit/orders/:orderLinkId/refresh",customerAuth,asy
   try{
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row)return res.status(404).json({error:"Live order not found."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const remote=String(row.order_id).startsWith("pending_")
       ?await bybitLive.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
       :await bybitLive.getOrder(credentials,row.symbol,row.order_id);
@@ -1728,7 +1734,7 @@ app.post("/api/customer/live/bybit/orders/:orderLinkId/cancel",customerAuth,asyn
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row)return res.status(404).json({error:"Live order not found."});
     if(String(row.order_id).startsWith("pending_"))return res.status(409).json({error:"Reconcile the order submission before requesting cancellation."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const result=await bybitLive.cancelOrder(credentials,row.symbol,row.order_id);
     await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequested:true}});
     res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancellation request sent to Bybit. Refresh to confirm the final status."});
@@ -1797,7 +1803,7 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
     const previous=await testnetOrderRow(uid,orderLinkId);
     if(previous){
       if(String(previous.order_id).startsWith("pending_")){
-        const savedCredentials=await loadVaultCredentials(uid,"bybit_testnet");
+        const savedCredentials=await loadVaultCredentials(uid,"bybit_testnet",true);
         const remote=await bybitTestnet.getOrderByLinkId(savedCredentials,previous.symbol,previous.order_link_id);
         if(remote){
           await updateTestnetOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty}});
@@ -1806,7 +1812,7 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
       }
       return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already recorded; no duplicate order was sent. If it is still pending, refresh it shortly."});
     }
-    const credentials=await loadVaultCredentials(uid,"bybit_testnet");
+    const credentials=await loadVaultCredentials(uid,"bybit_testnet",true);
     await bybitTestnet.verify(credentials);
     const placeholder="pending_"+orderLinkId;
     const insert=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders",{
@@ -1848,7 +1854,7 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/refresh",customerAuth,
   try{
     const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row) return res.status(404).json({error:"Testnet order not found."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet",true);
     const remote=String(row.order_id).startsWith("pending_")
       ? await bybitTestnet.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
       : await bybitTestnet.getOrder(credentials,row.symbol,row.order_id);
@@ -1862,11 +1868,166 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/cancel",customerAuth,a
     const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row) return res.status(404).json({error:"Testnet order not found."});
     if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"Wait for order submission to finish before cancelling."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet",true);
     const result=await bybitTestnet.cancelOrder(credentials,row.symbol,row.order_id);
     await updateTestnetOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"testnet",orderId:row.order_id,cancelRequested:true}});
     res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancel request sent to Bybit Testnet. Refresh the order to confirm its final status."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not cancel Testnet order."});}
+});
+
+
+const multiLiveVerifyAttempts = new Map();
+const multiLiveOrderLocks = new Set();
+function allowMultiLiveVerify(userId) {
+  const now=Date.now(),recent=(multiLiveVerifyAttempts.get(userId)||[]).filter(time=>now-time<15*60*1000);
+  if(recent.length>=10) return false;
+  recent.push(now); multiLiveVerifyAttempts.set(userId,recent); return true;
+}
+const MULTI_LIVE_EXCHANGES = new Set(["binance","okx","mexc","bitget"]);
+function multiLiveSymbol(input) {
+  const raw=String(input||"").trim().toUpperCase().replace(/\s/g,"");
+  if(raw.includes("/")) return raw;
+  if(raw.endsWith("USDT") && raw.length>4) return raw.slice(0,-4)+"/USDT";
+  return raw;
+}
+function publicLiveOrder(order) {
+  return {
+    id:String(order.id||""),
+    status:String(order.status||"unknown"),
+    filled:Number(order.filled||0),
+    remaining:Number(order.remaining||0),
+    average:Number(order.average||0),
+    cost:Number(order.cost||0),
+    timestamp:order.timestamp||null
+  };
+}
+app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  if(!allowMultiLiveVerify(req.customer.id)) return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
+  try{
+    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption is not configured. The connection was not saved."});
+    const credentials={
+      apiKey:typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"",
+      secret:typeof req.body?.secret==="string"?req.body.secret.trim():"",
+      passphrase:typeof req.body?.passphrase==="string"?req.body.passphrase.trim():""
+    };
+    if(credentials.apiKey.length<8||credentials.secret.length<8||credentials.apiKey.length>512||credentials.secret.length>512||
+      ((exchange==="okx"||exchange==="bitget")&&(!credentials.passphrase||credentials.passphrase.length>256)))
+      return res.status(400).json({error:(exchange==="okx"||exchange==="bitget")?"Enter a valid API key, secret and passphrase.":"Enter a valid API key and secret."});
+    const verification=await multiLive.verify(exchange,credentials);
+    const saved=await vaultRequest("POST",req.customer.id,exchange,encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok) return res.status(503).json({error:"The exchange account was reached, but ICHA could not safely save the encrypted credentials."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification,message:"API credentials and balance-read access verified. No test order was sent; Spot trading permission is not confirmed until the exchange accepts a real order."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not verify this exchange connection."});}
+});
+app.post("/api/customer/exchanges/:exchange/verify",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  if(!allowMultiLiveVerify(req.customer.id)) return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
+  try{
+    const credentials=await loadVaultCredentials(req.customer.id,exchange);
+    const verification=await multiLive.verify(exchange,credentials);
+    const saved=await vaultRequest("POST",req.customer.id,exchange,encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok) throw new Error("Could not update the verified connection status.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification,message:"Saved credentials and account balance access verified again. No order was placed."});
+  }catch(error){res.status(error.status||(/No saved/.test(error.message)?404:503)).json({error:error.message||"Could not verify saved exchange credentials."});}
+});
+app.get("/api/customer/live/:exchange/account",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  try{
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
+    const symbol=multiLiveSymbol(req.query.symbol||"BTCUSDT");
+    const account=await multiLive.account(exchange,credentials,symbol);
+    res.set("Cache-Control","no-store").json({ok:true,...account});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not load the live Spot account."});}
+});
+app.post("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase(),uid=req.customer.id;
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  const symbol=multiLiveSymbol(req.body?.symbol),side=String(req.body?.side||"");
+  const qty=Number(req.body?.qty),price=Number(req.body?.price),requestId=String(req.body?.requestId||"");
+  if(req.body?.confirmRealMoney!==true) return res.status(400).json({error:"Explicit real-money confirmation is required."});
+  if(!/^[a-f0-9]{32}$/.test(requestId)) return res.status(400).json({error:"A valid unique order request ID is required."});
+  if(!symbol||!["Buy","Sell"].includes(side)||!Number.isFinite(qty)||qty<=0||!Number.isFinite(price)||price<=0)
+    return res.status(400).json({error:"Enter a valid Spot pair, side, quantity and limit price."});
+  const notional=qty*price;
+  if(!Number.isFinite(notional)||notional>25+1e-8) return res.status(400).json({error:"ICHA manual live-order limit is 25 USDT per order."});
+  const orderLinkId="icha_"+requestId,lock=uid+":"+orderLinkId;
+  if(multiLiveOrderLocks.has(lock)) return res.status(409).json({error:"This order request is already being processed. Refresh order history; do not submit it again."});
+  multiLiveOrderLocks.add(lock);
+  try{
+    if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
+    const previous=await liveOrderRow(uid,orderLinkId);
+    if(previous) return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already recorded. No duplicate order was sent."});
+    const pendingQuery=new URLSearchParams({select:"order_id,order_link_id,status",user_id:"eq."+uid,exchange:"eq."+exchange,status:"in.(Submitting,Unknown,PendingReconciliation)",limit:"1"});
+    const pendingResponse=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+pendingQuery,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+    if(!pendingResponse.ok) throw new Error("Could not check for unresolved live orders. No new order was sent.");
+    const unresolved=await pendingResponse.json();
+    if(Array.isArray(unresolved)&&unresolved.length) return res.status(409).json({error:"An earlier order on this exchange has an unresolved submission. Check the exchange app and contact support to reconcile it before placing another order."});
+    const credentials=await loadVaultCredentials(uid,exchange,true);
+    const placeholder="pending_"+orderLinkId;
+    await saveLiveOrderIntent(uid,{user_id:uid,exchange,order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,maxOrderNotionalUsdt:25,maxAllocationPct:30}});
+    let placed;
+    try{
+      placed=await multiLive.placeLimit(exchange,credentials,{symbol,side,qty,price,clientOrderId:requestId});
+    }catch(error){
+      const knownRejected=/AuthenticationError|PermissionDenied|InsufficientFunds|InvalidOrder|BadRequest|ArgumentsRequired|NotSupported/.test(String(error.name||""));
+      await updateLiveOrder(uid,orderLinkId,{status:knownRejected?"Rejected":"Unknown",response:{environment:"mainnet",error:String(error.message||"Order outcome unknown").slice(0,300),reconciliationRequired:!knownRejected}});
+      if(!knownRejected) return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"The exchange response was not conclusive. Do not submit again. Check the exchange app and contact support before retrying."});
+      throw Object.assign(error,{status:error.status||400});
+    }
+    try{
+      await updateLiveOrder(uid,orderLinkId,{order_id:placed.id,status:placed.status||"open",response:{environment:"mainnet",orderId:placed.id,filled:placed.filled,remaining:placed.remaining,average:placed.average||null}});
+    }catch(saveError){
+      console.error("Manual exchange order accepted; local history update pending:",saveError.message||saveError);
+      return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"The exchange accepted the order but ICHA could not update its local history. Do not submit again; check the exchange app."});
+    }
+    res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(uid,orderLinkId),message:"The exchange accepted the manual Spot limit order. Acceptance is not a fill; check its status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not submit the manual Spot order."});}
+  finally{multiLiveOrderLocks.delete(lock);}
+});
+app.get("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  try{
+    const rows=await liveOrderHistory(req.customer.id,exchange);
+    res.set("Cache-Control","no-store").json({orders:rows||[]});
+  }catch(error){res.status(503).json({error:error.message||"Could not load exchange order history."});}
+});
+app.post("/api/customer/live/:exchange/orders/:orderLinkId/refresh",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  try{
+    const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
+    const pending=String(row.order_id||"").startsWith("pending_");
+    const remote=pending
+      ?await multiLive.fetchOrderByClientId(exchange,credentials,String(row.order_link_id).replace(/^icha_/,""),row.symbol)
+      :await multiLive.fetchOrder(exchange,credentials,row.order_id,row.symbol);
+    if(remote) await updateLiveOrder(req.customer.id,row.order_link_id,{order_id:String(remote.id||row.order_id),status:String(remote.status||"open"),response:{environment:"mainnet",orderId:String(remote.id||row.order_id),clientOrderId:remote.clientOrderId||String(row.order_link_id).replace(/^icha_/,""),filled:Number(remote.filled||0),remaining:Number(remote.remaining||0),average:Number(remote.average||0),cost:Number(remote.cost||0),lastCheckedAt:new Date().toISOString()}});
+    res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(req.customer.id,row.order_link_id),remote:remote?publicLiveOrder(remote):null,message:remote?(pending?"The previously uncertain order was found and reconciled.":"Order status refreshed from the exchange."):"No matching order was found yet. The request remains blocked to prevent a duplicate; check exchange order history and try Reconcile again."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not refresh live exchange order."});}
+});
+app.post("/api/customer/live/:exchange/orders/:orderLinkId/cancel",customerAuth,async(req,res)=>{
+  const exchange=String(req.params.exchange||"").toLowerCase();
+  if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
+  try{
+    const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
+    if(String(row.order_id||"").startsWith("pending_")){
+      const remote=await multiLive.fetchOrderByClientId(exchange,credentials,String(row.order_link_id).replace(/^icha_/,""),row.symbol);
+      if(!remote?.id) return res.status(409).json({error:"The order is still not confirmed by the exchange. It remains blocked; check exchange order history before retrying."});
+      await updateLiveOrder(req.customer.id,row.order_link_id,{order_id:String(remote.id),status:String(remote.status||"open"),response:{environment:"mainnet",orderId:String(remote.id),clientOrderId:remote.clientOrderId||String(row.order_link_id).replace(/^icha_/,"")}});
+      row.order_id=String(remote.id);
+    }
+    const result=await multiLive.cancelOrder(exchange,credentials,row.order_id,row.symbol);
+    await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequestedAt:new Date().toISOString()}});
+    res.set("Cache-Control","no-store").json({ok:true,result:publicLiveOrder(result||{}),message:"Cancellation request sent. Refresh the order to confirm its final status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not cancel the live exchange order."});}
 });
 
 app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
