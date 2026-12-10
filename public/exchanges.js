@@ -75,7 +75,7 @@
     const secret=$(exchange+"-api-secret")?.value.trim()||"";
     const passphrase=exchange==="okx"?$("okx-passphrase")?.value||"":null;
     if(!apiKey||!secret||(exchange==="okx"&&!passphrase)){status(exchange,"Enter all required "+exchange.toUpperCase()+" API credentials.");return;}
-    if(!$ (exchange+"-no-withdrawals")?.checked){status(exchange,"Confirm that withdrawals and transfers are disabled.");return;}
+    if(!$(exchange+"-no-withdrawals")?.checked){status(exchange,"Confirm that withdrawals and transfers are disabled.");return;}
     button.disabled=true;button.textContent="Encrypting and saving…";
     status(exchange,"Saving encrypted credentials. Exchange verification is not enabled yet; no orders will be placed.");
     request("/api/customer/exchanges/"+exchange,"POST",{apiKey,secret,passphrase})
