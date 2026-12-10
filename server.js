@@ -1368,9 +1368,9 @@ async function verifyBybitCredentials(credentials) {
   const apiKey=String(credentials?.apiKey||"").trim();
   const secret=String(credentials?.secret||"").trim();
   if(!apiKey||!secret) throw new Error("The saved Bybit credentials are incomplete.");
-  const timestamp=String(Date.now()),recvWindow="5000",queryString="accountType=UNIFIED";
+  const timestamp=String(Date.now()),recvWindow="5000",queryString="";
   const signature=crypto.createHmac("sha256",secret).update(timestamp+apiKey+recvWindow+queryString).digest("hex");
-  const response=await fetch("https://api.bybit.com/v5/account/wallet-balance?"+queryString,{
+  const response=await fetch("https://api.bybit.com/v5/user/query-api",{
     method:"GET",
     headers:{
       "X-BAPI-API-KEY":apiKey,
@@ -1384,12 +1384,26 @@ async function verifyBybitCredentials(credentials) {
     signal:AbortSignal.timeout(10000)
   });
   const payload=await response.json().catch(()=>({}));
-  if(!response.ok||Number(payload.retCode)!==0) {
-    const error=new Error("Bybit rejected the API key. Check that it is active and has read-only Unified Trading account permission.");
+  if(!response.ok||Number(payload.retCode)!==0||!payload.result) {
+    const error=new Error("Bybit rejected the API key. Check that it is active and that you used a system-generated HMAC key.");
     error.status=400;
     throw error;
   }
-  return {accountType:"UNIFIED",verifiedAt:new Date().toISOString()};
+  const walletPermissions=Array.isArray(payload.result.permissions?.Wallet)?payload.result.permissions.Wallet:[];
+  const dangerous=walletPermissions.some(permission=>["Withdraw","AccountTransfer","SubMemberTransfer","SubMemberTransferList"].includes(permission));
+  if(dangerous) {
+    const error=new Error("This API key includes withdrawal or transfer permission. Remove those permissions in Bybit and connect again.");
+    error.status=400;
+    throw error;
+  }
+  const spotPermissions=Array.isArray(payload.result.permissions?.Spot)?payload.result.permissions.Spot:[];
+  return {
+    accountType:Number(payload.result.uta)===1?"UNIFIED":"BYBIT",
+    readOnly:Number(payload.result.readOnly)===1,
+    spotTradeEnabled:spotPermissions.includes("SpotTrade"),
+    apiKeyLast4:apiKey.slice(-4),
+    verifiedAt:new Date().toISOString()
+  };
 }
 
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
@@ -1412,7 +1426,7 @@ app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
     const encrypted=encryptSecret({apiKey,secret,passphrase:null});
     const saved=await vaultRequest("POST",req.customer.id,"bybit",encrypted,"verified",verification.verifiedAt);
     if(!saved.ok) return res.status(503).json({error:"Bybit verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,verifiedAt:verification.verifiedAt,message:"Your Bybit account connection is verified. No orders were placed."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,readOnly:verification.readOnly,spotTradeEnabled:verification.spotTradeEnabled,apiKeyLast4:verification.apiKeyLast4,verifiedAt:verification.verifiedAt,message:"Your Bybit API key is verified and saved securely. No orders were placed."});
   } catch(error) {
     const status=error.status||503;
     res.status(status).json({error:error.status===400?error.message:"Bybit verification is temporarily unavailable. Check the API key and try again."});
@@ -1426,7 +1440,7 @@ app.post("/api/customer/exchanges/bybit/verify",customerAuth,async(req,res)=>{
     const encrypted=encryptSecret(credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bybit",encrypted,"verified",verification.verifiedAt);
     if(!saved.ok) throw new Error("Could not update the verified connection status.");
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,verifiedAt:verification.verifiedAt,message:"Your saved Bybit connection is verified. No orders were placed."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,readOnly:verification.readOnly,spotTradeEnabled:verification.spotTradeEnabled,apiKeyLast4:verification.apiKeyLast4,verifiedAt:verification.verifiedAt,message:"Your saved Bybit API key is verified. No orders were placed."});
   } catch(error) {
     const status=error.status||(/No saved Bybit/.test(error.message)?404:503);
     res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bybit connection."});
