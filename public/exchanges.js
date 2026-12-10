@@ -15,61 +15,84 @@
     if(!response.ok) throw new Error(data.error||"Exchange connection request failed.");
     return data;
   }
-  function status(message,good=false) {
-    const el=$("bybit-connection-status");
+  function status(exchange,message,good=false) {
+    const el=$(exchange+"-connection-status");
     if(el){el.textContent=message;el.className=good?"notice positive":"notice";}
   }
   async function refresh() {
     if(!token()) return;
     try {
       const data=await request("/api/customer/exchanges");
-      const bybit=(data.connections||[]).find(item=>item.exchange_id==="bybit");
-      if(!bybit){status("No Bybit account is connected yet.");return;}
-      const when=bybit.last_verified_at?new Date(bybit.last_verified_at).toLocaleString():"not yet verified";
-      status("Bybit connection: "+bybit.connection_status+" · Last verified: "+when,bybit.connection_status==="verified");
-    } catch(error){status(error.message);}
+      for(const exchange of ["bybit","binance","okx","mexc"]) {
+        const item=(data.connections||[]).find(x=>x.exchange_id===exchange);
+        if(!item){status(exchange,"No "+exchange.toUpperCase()+" account connected yet.");continue;}
+        const when=item.last_verified_at?new Date(item.last_verified_at).toLocaleString():"not verified";
+        const verified=item.connection_status==="verified";
+        status(exchange,exchange.toUpperCase()+" connection: "+item.connection_status+" · Last verified: "+when,verified);
+      }
+    } catch(error) {
+      for(const exchange of ["bybit","binance","okx","mexc"]) status(exchange,error.message);
+    }
   }
-  async function connect(event) {
+  async function connectBybit(event) {
     event.preventDefault();
     const button=$("bybit-connect-submit");
     const apiKey=$("bybit-api-key")?.value.trim()||"";
     const secret=$("bybit-api-secret")?.value.trim()||"";
-    if(!apiKey||!secret){status("Enter both your Bybit API key and secret.");return;}
-    if(!$("bybit-no-withdrawals")?.checked){status("Confirm that withdrawals are disabled on this API key.");return;}
+    if(!apiKey||!secret){status("bybit","Enter both your Bybit API key and secret.");return;}
+    if(!$("bybit-no-withdrawals")?.checked){status("bybit","Confirm that withdrawals and transfers are disabled.");return;}
     button.disabled=true;button.textContent="Verifying securely…";
-    status("Checking your Bybit account. No orders will be placed.");
+    status("bybit","Checking your Bybit account. No orders will be placed.");
     try {
       const data=await request("/api/customer/exchanges/bybit/connect","POST",{apiKey,secret});
       $("bybit-connect-form").reset();
-      status(data.message+" Key mode: "+(data.readOnly?"read-only":data.spotTradeEnabled?"spot trading permission enabled":"no spot-trading permission")+".",true);
-    } catch(error){status(error.message||"Could not connect Bybit.");}
+      status("bybit",data.message+" Key mode: "+(data.readOnly?"read-only":data.spotTradeEnabled?"spot trading permission enabled":"no spot-trading permission")+".",true);
+    } catch(error){status("bybit",error.message||"Could not connect Bybit.");}
     finally{button.disabled=false;button.textContent="Connect and verify Bybit";}
   }
-  async function verify() {
-    const button=$("bybit-verify-saved");
-    button.disabled=true;
+  async function verifyBybit() {
+    const button=$("bybit-verify-saved");button.disabled=true;
     try {
       const data=await request("/api/customer/exchanges/bybit/verify","POST",{});
-      status(data.message+" Key: …"+data.apiKeyLast4+" · "+(data.readOnly?"read-only":data.spotTradeEnabled?"SpotTrade enabled":"SpotTrade not enabled")+".",true);
-    } catch(error){status(error.message||"Could not verify saved Bybit connection.");}
+      status("bybit",data.message+" Key: …"+data.apiKeyLast4+" · "+(data.readOnly?"read-only":data.spotTradeEnabled?"SpotTrade enabled":"SpotTrade not enabled")+".",true);
+    } catch(error){status("bybit",error.message||"Could not verify saved Bybit connection.");}
     finally{button.disabled=false;}
   }
-  async function disconnect() {
-    const button=$("bybit-disconnect");
-    if(!window.confirm("Disconnect your saved Bybit API key from ICHA Crypto Scanner?")) return;
+  async function disconnect(exchange) {
+    const button=$(exchange+"-disconnect");
+    if(!window.confirm("Disconnect your saved "+exchange.toUpperCase()+" API key from ICHA Crypto Scanner?"))return;
     button.disabled=true;
     try {
-      await request("/api/customer/exchanges/bybit","DELETE");
-      status("Your Bybit API connection has been disconnected.");
-    } catch(error){status(error.message||"Could not disconnect Bybit.");}
+      await request("/api/customer/exchanges/"+exchange,"DELETE");
+      status(exchange,"Your "+exchange.toUpperCase()+" API connection has been disconnected.");
+    } catch(error){status(exchange,error.message||"Could not disconnect "+exchange.toUpperCase()+".");}
     finally{button.disabled=false;}
   }
-  function init() {
-    $("bybit-connect-form")?.addEventListener("submit",connect);
-    $("bybit-verify-saved")?.addEventListener("click",verify);
-    $("bybit-disconnect")?.addEventListener("click",disconnect);
-    window.addEventListener("icha:session-ready",refresh);
-    if(token()) refresh();
+  function connectOther(exchange,event) {
+    event.preventDefault();
+    const button=$(exchange+"-connect-submit");
+    const apiKey=$(exchange+"-api-key")?.value.trim()||"";
+    const secret=$(exchange+"-api-secret")?.value.trim()||"";
+    const passphrase=exchange==="okx"?$("okx-passphrase")?.value||"":null;
+    if(!apiKey||!secret||(exchange==="okx"&&!passphrase)){status(exchange,"Enter all required "+exchange.toUpperCase()+" API credentials.");return;}
+    if(!$(exchange+"-no-withdrawals")?.checked){status(exchange,"Confirm that withdrawals and transfers are disabled.");return;}
+    button.disabled=true;button.textContent="Encrypting and saving…";
+    status(exchange,"Saving encrypted credentials. Exchange verification is not enabled yet; no orders will be placed.");
+    request("/api/customer/exchanges/"+exchange,"POST",{apiKey,secret,passphrase})
+      .then(data=>{$(exchange+"-connect-form").reset();status(exchange,data.message+" Verification is still pending; this connection cannot place trades yet.",true);})
+      .catch(error=>status(exchange,error.message||"Could not save "+exchange.toUpperCase()+" connection."))
+      .finally(()=>{button.disabled=false;button.textContent="Save "+exchange.toUpperCase()+" connection";});
   }
-  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",init,{once:true}); else init();
+  function init() {
+    $("bybit-connect-form")?.addEventListener("submit",connectBybit);
+    $("bybit-verify-saved")?.addEventListener("click",verifyBybit);
+    for(const exchange of ["binance","okx","mexc"]) {
+      $(exchange+"-connect-form")?.addEventListener("submit",event=>connectOther(exchange,event));
+      $(exchange+"-disconnect")?.addEventListener("click",()=>disconnect(exchange));
+    }
+    $("bybit-disconnect")?.addEventListener("click",()=>disconnect("bybit"));
+    window.addEventListener("icha:session-ready",refresh);
+    if(token())refresh();
+  }
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
 })();
