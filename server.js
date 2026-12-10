@@ -1568,6 +1568,14 @@ async function updateTestnetOrder(userId,orderLinkId,patch){
   const r=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders?"+q,{method:"PATCH",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({...patch,updated_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
   if(!r.ok) throw new Error("Could not update Testnet order record.");
 }
+app.delete("/api/customer/exchanges/bybit-testnet",customerAuth,async(req,res)=>{
+  try{
+    const r=await vaultRequest("DELETE",req.customer.id,"bybit_testnet");
+    if(!r.ok) throw new Error("Could not disconnect the Bybit Testnet key.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit_testnet"});
+  }catch(error){res.status(503).json({error:error.message||"Could not disconnect Testnet key."});}
+});
+
 app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
   const uid=req.customer.id;
   try{
