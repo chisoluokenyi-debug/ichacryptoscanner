@@ -41,13 +41,13 @@
 </section>
 <section class="panel" data-dashboard-page id="exchange-connections">
 <div class="section-head"><div><p class="eyebrow">YOUR EXCHANGE ACCOUNT</p><h3>Connect Bybit</h3></div><span class="muted">Customer-owned API</span></div>
-<p class="sub">Connect your own Bybit account. Demo trading does not need an API key. This first connection test checks read-only Unified Trading account access only; it does not place orders or move funds.</p>
+<p class="sub">Connect your own Bybit account. Demo trading does not need an API key. This first connection test checks your API key and its permissions only; it does not place orders or move funds.</p>
 <form id="bybit-connect-form" class="customer-auth" autocomplete="off">
 <label for="bybit-api-key">Bybit API key</label>
 <input id="bybit-api-key" name="apiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="Paste your Bybit API key" required>
 <label for="bybit-api-secret">Bybit API secret</label>
 <input id="bybit-api-secret" name="secret" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" maxlength="512" placeholder="Paste your Bybit API secret" required>
-<label style="display:flex;align-items:flex-start;gap:10px"><input id="bybit-no-withdrawals" type="checkbox" required style="width:auto;margin-top:3px"> I created this API key for ICHA Crypto Scanner and withdrawals are disabled.</label>
+<label style="display:flex;align-items:flex-start;gap:10px"><input id="bybit-no-withdrawals" type="checkbox" required style="width:auto;margin-top:3px"> I created this API key for ICHA Crypto Scanner and withdrawals and transfers are disabled.</label>
 <button id="bybit-connect-submit" type="submit">Connect and verify Bybit</button>
 </form>
 <p id="bybit-connection-status" class="notice" aria-live="polite">No Bybit account connection has been checked yet.</p>
@@ -55,7 +55,7 @@
 <button id="bybit-verify-saved" type="button" class="secondary">Verify saved connection</button>
 <button id="bybit-disconnect" type="button" class="secondary">Disconnect Bybit</button>
 </div>
-<p class="sub">Security: ICHA encrypts the API key and secret before saving them. Credentials are not displayed again or stored in your browser. Use a dedicated key with withdrawals and transfers disabled. Do not share your API key with anyone. Live trading is not enabled by this connection feature.</p>
+<p class="sub">Security: ICHA encrypts the API key and secret before saving them. Credentials are not displayed again or stored in your browser. Use a dedicated system-generated HMAC key. For future spot trading, enable SpotTrade only; keep Withdraw and all transfer permissions disabled. Do not share your API key. This connection feature does not enable live trading.</p>
 </section>
 <section class="panel paper-panel" data-dashboard-page id="paper-trading"><div class="section-head"><div><p class="eyebrow">CUSTOMER PAPER ACCOUNT</p><h3>Your personal paper scanner</h3></div><span class="muted">Simulation only</span></div><p class="notice">Create your own private virtual account with at least $50 USDT. You control your scanner independently; the owner can stop all customer scanners in an emergency.</p><p class="sub">Your account is separate from every other customer. The scanner checks all 60 configured USDT pairs every five minutes. It automatically simulates trades only for coins with funded virtual inventory; other coins remain scan-only. A scan does not guarantee a trade. No deposits, exchange API keys or real orders are used.</p><div id="paper-history" class="paper-history"><h4>Trade history</h4><p class="notice">Your personal trade history loads after sign-in.</p></div></section>
 <section class="warning" data-dashboard-page id="risk-notice"><b>Important risk notice</b><p>Only a positive estimate is not a guarantee of profit. The scanner assumes you already hold funds and sellable coin inventory on both exchanges. It excludes withdrawal/network fees, taxes, delays, exchange fee discounts and changing prices. Check each exchange order book and your actual fees before trading. Start with paper trading.</p></section>
