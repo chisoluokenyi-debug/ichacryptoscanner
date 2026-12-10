@@ -73,9 +73,9 @@ function startBinanceWebSocket() {
   });
 }
 
-const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve(), MEXC: Promise.resolve() };
-const exchangeLastRequestAt = { Bybit: 0, OKX: 0, MEXC: 0 };
-const exchangeBlockedUntil = { Bybit: 0, OKX: 0, MEXC: 0 };
+const exchangeQueues = { Bybit: Promise.resolve(), OKX: Promise.resolve(), MEXC: Promise.resolve(), Bitget: Promise.resolve() };
+const exchangeLastRequestAt = { Bybit: 0, OKX: 0, MEXC: 0, Bitget: 0 };
+const exchangeBlockedUntil = { Bybit: 0, OKX: 0, MEXC: 0, Bitget: 0 };
 async function throttledExchangeFetch(exchange, url, minGapMs = 300) {
   // Serialize request start times, not entire network round trips. The previous
   // implementation held each exchange queue until its HTTP response completed,
@@ -145,16 +145,18 @@ const SYMBOL_CACHE_TTL_MS = 10 * 60 * 1000;
 let bybitSpotSymbols = new Set();
 let okxSpotSymbols = new Set();
 let mexcSpotSymbols = new Set();
+let bitgetSpotSymbols = new Set();
 let symbolDirectoryUpdatedAt = 0;
 let symbolDirectoryPromise = null;
 async function refreshSymbolDirectories() {
-  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS && (bybitSpotSymbols.size || okxSpotSymbols.size || mexcSpotSymbols.size)) return;
+  if (Date.now() - symbolDirectoryUpdatedAt < SYMBOL_CACHE_TTL_MS && (bybitSpotSymbols.size || okxSpotSymbols.size || mexcSpotSymbols.size || bitgetSpotSymbols.size)) return;
   if (symbolDirectoryPromise) return symbolDirectoryPromise;
   symbolDirectoryPromise = (async () => {
-    const [bybitResult, okxResult, mexcResult] = await Promise.allSettled([
+    const [bybitResult, okxResult, mexcResult, bitgetResult] = await Promise.allSettled([
       throttledExchangeFetch("Bybit", "https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000", 300),
       throttledExchangeFetch("OKX", "https://www.okx.com/api/v5/public/instruments?instType=SPOT", 300),
-      throttledExchangeFetch("MEXC", "https://api.mexc.com/api/v3/exchangeInfo", 300)
+      throttledExchangeFetch("MEXC", "https://api.mexc.com/api/v3/exchangeInfo", 300),
+      throttledExchangeFetch("Bitget", "https://api.bitget.com/api/v2/spot/public/symbols", 300)
     ]);
     if (bybitResult.status === "fulfilled" && bybitResult.value.retCode === 0 && Array.isArray(bybitResult.value.result?.list))
       bybitSpotSymbols = new Set(bybitResult.value.result.list.filter(x => x.status === "Trading" && x.quoteCoin === "USDT").map(x => x.symbol));
@@ -162,8 +164,10 @@ async function refreshSymbolDirectories() {
       okxSpotSymbols = new Set(okxResult.value.data.filter(x => x.state === "live" && x.quoteCcy === "USDT").map(x => String(x.instId || "").replace(/-/g, "")));
     if (mexcResult.status === "fulfilled" && Array.isArray(mexcResult.value.symbols))
       mexcSpotSymbols = new Set(mexcResult.value.symbols.filter(x => x.quoteAsset === "USDT" && (x.status === "1" || x.status === 1 || x.status === "ENABLED" || x.isSpotTradingAllowed === true)).map(x => String(x.symbol || "").toUpperCase()));
+    if (bitgetResult.status === "fulfilled" && bitgetResult.value.code === "00000" && Array.isArray(bitgetResult.value.data))
+      bitgetSpotSymbols = new Set(bitgetResult.value.data.filter(x => x.quoteCoin === "USDT" && x.symbol).map(x => String(x.symbol).toUpperCase()));
     symbolDirectoryUpdatedAt = Date.now();
-    if (!bybitSpotSymbols.size && !okxSpotSymbols.size && !mexcSpotSymbols.size) throw new Error("Bybit, OKX and MEXC spot symbol directories are unavailable.");
+    if (!bybitSpotSymbols.size && !okxSpotSymbols.size && !mexcSpotSymbols.size && !bitgetSpotSymbols.size) throw new Error("Bybit, OKX, MEXC and Bitget spot symbol directories are unavailable.");
   })().finally(() => { symbolDirectoryPromise = null; });
   return symbolDirectoryPromise;
 }
@@ -202,8 +206,15 @@ async function mexc(symbol) {
   if (!Array.isArray(book.bids) || !Array.isArray(book.asks)) throw new Error(book.msg || "MEXC order book unavailable");
   return makeMarket("MEXC", book.bids, book.asks);
 }
-const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC"];
-const EXCHANGES = [binance, bybit, okx, mexc];
+async function bitget(symbol) {
+  await refreshSymbolDirectories();
+  if (!bitgetSpotSymbols.has(symbol)) { const error = new Error("Pair is not listed for Bitget USDT spot"); error.unsupported = true; throw error; }
+  const book = await throttledExchangeFetch("Bitget", "https://api.bitget.com/api/v2/spot/market/orderbook?symbol=" + encodeURIComponent(symbol) + "&type=step0&limit=100", 300);
+  if (book.code !== "00000" || !Array.isArray(book.data?.bids) || !Array.isArray(book.data?.asks)) throw new Error(book.msg || "Bitget order book unavailable");
+  return makeMarket("Bitget", book.data.bids, book.data.asks);
+}
+const EXCHANGE_NAMES = ["Binance","Bybit","OKX","MEXC","Bitget"];
+const EXCHANGES = [binance, bybit, okx, mexc, bitget];
 const MIN_NET_PROFIT_USDT = 1; // Public scanner display threshold after both trading fees.
 const PAPER_MIN_NET_PROFIT_USDT = 1; // Automatic paper trades must clear at least $1 net after fees and slippage reserve.
 const PAPER_MIN_NET_PROFIT_PCT = 0.10; // Manual paper-trade target after fees and the slippage reserve.
@@ -801,7 +812,7 @@ app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
 
 /* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
 const crypto = require("crypto");
-const CUSTOMER_EXCHANGES = new Set(["binance","bybit","okx","mexc"]);
+const CUSTOMER_EXCHANGES = new Set(["binance","bybit","okx","mexc","bitget"]);
 function vaultConfig() {
   const key = process.env.EXCHANGE_ENCRYPTION_KEY || "";
   if (!/^[a-f0-9]{64}$/i.test(key)) return null;
