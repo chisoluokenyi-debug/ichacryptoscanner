@@ -60,6 +60,17 @@
     const data=await request("/api/customer/live/bybit/orders");
     renderOrders(data.orders||[]);
   }
+  function requestIdFor(order){
+    const key="icha_live_pending_order";
+    try{
+      const saved=JSON.parse(localStorage.getItem(key)||"null");
+      if(saved&&saved.symbol===order.symbol&&saved.side===order.side&&Number(saved.qty)===order.qty&&Number(saved.price)===order.price&&/^[a-f0-9]{32}$/.test(saved.requestId))return saved.requestId;
+    }catch(_){}
+    const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+    const requestId=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+    localStorage.setItem(key,JSON.stringify({...order,requestId}));
+    return requestId;
+  }
   async function submitOrder(event){
     event.preventDefault();
     const button=$("bybit-live-submit");
@@ -68,15 +79,17 @@
     const side=$("bybit-live-side").value;
     const qty=Number($("bybit-live-qty").value),price=Number($("bybit-live-price").value);
     if(!Number.isFinite(qty)||qty<=0||!Number.isFinite(price)||price<=0){status("Enter a valid positive quantity and limit price.");return;}
-    if(!window.confirm("REAL MONEY WARNING\n\nYou are about to submit a "+side+" "+symbol+" Spot LIMIT order on your real Bybit account. This may execute and lose money. ICHA will not move funds between exchanges. Continue?"))return;
+    if(!window.confirm("REAL MONEY WARNING\\n\\nYou are about to submit a "+side+" "+symbol+" Spot LIMIT order on your real Bybit account. This may execute and lose money. ICHA will not move funds between exchanges. Continue?"))return;
     button.disabled=true;button.textContent="Submitting to Bybit…";
+    const order={symbol,side,qty,price};
     try{
-      const requestId=crypto.randomUUID().replace(/-/g,"");
-      const data=await request("/api/customer/live/bybit/orders","POST",{symbol,side,qty,price,requestId,confirmRealMoney:true});
+      const requestId=requestIdFor(order);
+      const data=await request("/api/customer/live/bybit/orders","POST",{...order,requestId,confirmRealMoney:true});
       status(data.message||"Live order request processed.",!data.pendingReconciliation);
+      if(!data.pendingReconciliation)localStorage.removeItem("icha_live_pending_order");
       $("bybit-live-confirm").checked=false;
       await loadOrders();await loadAccount();
-    }catch(error){status(error.message);}
+    }catch(error){status(error.message+" If the request timed out, do not retry with different order details; reconcile the pending order first.");}
     finally{button.disabled=false;button.textContent="Place real Bybit Spot limit order";}
   }
   async function orderAction(button){
