@@ -36,7 +36,10 @@
       const tr=document.createElement("tr");
       addCell(tr,order.symbol);addCell(tr,order.side);addCell(tr,order.qty);addCell(tr,order.price);addCell(tr,order.status);
       const action=addCell(tr,"");
-      if(order.order_id&&!String(order.order_id).startsWith("pending_")&&!["Filled","Cancelled","Rejected","Deactivated","PartiallyFilledCanceled"].includes(order.status)){
+      if(order.order_id&&String(order.order_id).startsWith("pending_")){
+        const reconcile=document.createElement("button");reconcile.type="button";reconcile.className="secondary";reconcile.textContent="Reconcile";
+        reconcile.dataset.action="refresh";reconcile.dataset.linkId=order.order_link_id;action.appendChild(reconcile);
+      }else if(order.order_id&&!["Filled","Cancelled","Rejected","Deactivated","PartiallyFilledCanceled"].includes(order.status)){
         const refresh=document.createElement("button");refresh.type="button";refresh.className="secondary";refresh.textContent="Check";
         refresh.dataset.action="refresh";refresh.dataset.linkId=order.order_link_id;action.appendChild(refresh);
         const cancel=document.createElement("button");cancel.type="button";cancel.className="secondary";cancel.textContent="Cancel";cancel.style.marginLeft="6px";
