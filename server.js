@@ -734,6 +734,7 @@ async function runAutomaticCycle() {
     }
     if(!paperAuto.enabled||paperAuto.autoStartBlocked){paperAuto.lastError="Owner stop is active. No paper trade was executed.";return;}
     const state=paperAccount.executionState&&typeof paperAccount.executionState==="object"?paperAccount.executionState:{};
+    state.maxSpreadPct=PAPER_MAX_SPREAD_PCT;
     const before=structuredClone(paperAccount);
     const outcome=await customerPaperExecute(paperAccount,results,state,()=>!paperAuto.enabled||paperAuto.autoStartBlocked);
     paperAccount.executionState=state;
@@ -1207,6 +1208,7 @@ async function customerPaperExecute(account,results,state,stopRequested=()=>fals
   const executedTrades=[];
   const symbolStats=symbol=>diagnostics.bySymbol[symbol]||(diagnostics.bySymbol[symbol]={liveExchanges:[],noFreshVenuePairs:false,spreadRejected:0,priceMoveRejected:0,unfundedRoutes:0,depthRejected:0,fillableRoutes:0,positiveNetRoutes:0,belowProfitThreshold:0,lastCheckedAt:new Date().toISOString(),routeNotes:[]});
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
+  const maxSpreadPct=Number(state.maxSpreadPct)>0?Math.min(PAPER_CUSTOMER_MAX_SPREAD_PCT,Number(state.maxSpreadPct)):PAPER_CUSTOMER_MAX_SPREAD_PCT;
   for(const candidate of candidates){
     if(stopRequested())return {stopped:true,trades:executedTrades,skipped:"Stopped by account owner; no further paper executions will be made."};
     if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop activated during scanning; no customer paper execution is allowed."};
@@ -1221,7 +1223,7 @@ async function customerPaperExecute(account,results,state,stopRequested=()=>fals
     for(const buy of markets)for(const sell of markets){
       if(buy.exchange===sell.exchange)continue;
       const buySpread=marketSpreadPct(buy),sellSpread=marketSpreadPct(sell);
-      if(buySpread>PAPER_CUSTOMER_MAX_SPREAD_PCT||sellSpread>PAPER_CUSTOMER_MAX_SPREAD_PCT){diagnostics.spreadRejected++;stats.spreadRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"spread",buySpreadPct:Number(buySpread.toFixed(4)),sellSpreadPct:Number(sellSpread.toFixed(4))});continue;}
+      if(buySpread>maxSpreadPct||sellSpread>maxSpreadPct){diagnostics.spreadRejected++;stats.spreadRejected++;stats.routeNotes.push({buy:buy.exchange,sell:sell.exchange,reason:"spread",buySpreadPct:Number(buySpread.toFixed(4)),sellSpreadPct:Number(sellSpread.toFixed(4)),limitPct:maxSpreadPct});continue;}
       const oldBuy=Number(prior[buy.exchange]),oldSell=Number(prior[sell.exchange]);
       const buyMove=oldBuy>0?Math.abs(((buy.bid+buy.ask)/2-oldBuy)/oldBuy)*100:0;
       const sellMove=oldSell>0?Math.abs(((sell.bid+sell.ask)/2-oldSell)/oldSell)*100:0;
