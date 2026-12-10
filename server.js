@@ -1913,7 +1913,7 @@ app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res)
     const verification=await multiLive.verify(exchange,credentials);
     const saved=await vaultRequest("POST",req.customer.id,exchange,encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) return res.status(503).json({error:"The exchange account was reached, but ICHA could not safely save the encrypted credentials."});
-    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification,message:"API credentials accepted and balance access verified. No order was placed. Spot order permission is checked again before every order."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange,status:"verified",...verification,message:"API credentials and balance-read access verified. No test order was sent; Spot trading permission is not confirmed until the exchange accepts a real order."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not verify this exchange connection."});}
 });
 app.post("/api/customer/exchanges/:exchange/verify",customerAuth,async(req,res)=>{
