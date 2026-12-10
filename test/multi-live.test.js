@@ -43,3 +43,16 @@ test("all four exchange adapters expose required Spot methods and default to Spo
     assert.equal(exchangeId, id);
   }
 });
+
+test("native client order IDs are mapped for each supported exchange", () => {
+  const id = "0123456789abcdef0123456789abcdef";
+  assert.deepEqual(adapter.clientOrderParams("binance", id), {newClientOrderId:id});
+  assert.deepEqual(adapter.clientOrderParams("okx", id), {clOrdId:id});
+  assert.deepEqual(adapter.clientOrderParams("mexc", id), {newClientOrderId:id});
+  assert.deepEqual(adapter.clientOrderParams("bitget", id), {clientOid:id});
+});
+
+test("invalid client order IDs are rejected before exchange submission", () => {
+  assert.throws(() => adapter.clientOrderParams("binance", "bad-id"), /unique client order ID/);
+  assert.throws(() => adapter.clientOrderParams("unknown", "0123456789abcdef0123456789abcdef"), /Unsupported client order ID mapping/);
+});
