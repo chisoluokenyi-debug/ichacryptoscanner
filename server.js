@@ -218,7 +218,7 @@ const PAPER_MAX_AUTO_TRADE_PCT = 30;
 const PAPER_MAX_DAILY_AUTO_TRADES = Infinity;
 const PAPER_MAX_ACCOUNT_DRAWDOWN_PCT = 5;
 const PAPER_MAX_CONSECUTIVE_LOSSES = 2;
-const PAPER_BUILD_VERSION = "2026-12-09-paper-cap-30pct-v22";
+const PAPER_BUILD_VERSION = "2026-12-10-paper-cap-30pct-v23";
 
 function paperLocalDayKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -290,7 +290,7 @@ async function pool(items, limit, fn) {
 // Start one combined Binance depth stream for all configured spot pairs.
 startBinanceWebSocket();
 
-app.get("/api/health", (_req,res) => res.set("Cache-Control","no-store, no-cache, must-revalidate").json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",buildVersion:PAPER_BUILD_VERSION,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,paperMinimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,paperMinimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticPaperMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,paperDailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,paperLossStopMethod:"mark-to-market virtual equity using fresh bid prices for all held supported pairs after estimated sell fees",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
+app.get("/api/health", (_req,res) => res.set("Cache-Control","no-store, no-cache, must-revalidate").json({ok:true,app:"ICHA Crypto Scanner",mode:"read-only",buildVersion:PAPER_BUILD_VERSION,minimumNetProfitUsdt:MIN_NET_PROFIT_USDT,paperMinimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,paperMinimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticPaperMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,automaticPaperMinimumNetProfitPct:AUTO_PAPER_MIN_NET_PROFIT_PCT,paperMaxAutoTradePct:PAPER_MAX_AUTO_TRADE_PCT,paperMaxSpreadPct:PAPER_MAX_SPREAD_PCT,paperCustomerMaxSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,paperMaxPriceMovePct:PAPER_MAX_PRICE_MOVE_PCT,paperSlippageReservePctPerSide:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,paperDailyLossLimitUsdt:PAPER_DAILY_LOSS_LIMIT_USDT,paperLossStopMethod:"mark-to-market virtual equity using fresh bid prices for all held supported pairs after estimated sell fees",pairs:PAIRS.length,binanceWebSocketConnected:binanceWsConnected,binanceWebSocketBooks:binanceBooks.size,binanceWebSocketLastMessageAt:binanceWsLastMessageAt?new Date(binanceWsLastMessageAt).toISOString():null,binanceWebSocketStaleAfterMs:BINANCE_WS_STALE_MS}));
 app.get("/api/pairs", (_req,res) => res.json({count:PAIRS.length,pairs:PAIRS}));
 app.get("/api/scan", async (req,res) => {
   const cfg=validate(req,res); if(!cfg)return;
@@ -467,10 +467,11 @@ function paperRiskStatus() {
     dailyLossLimitReached:!!risk?.stopped,dailyLossStopActive:!!risk?.stopped,
     paperExecutionMinNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,
     maxPaperSpreadPct:PAPER_MAX_SPREAD_PCT,maxBtcMovePctBetweenScans:PAPER_MAX_PRICE_MOVE_PCT,maxPriceMovePctBetweenScans:PAPER_MAX_PRICE_MOVE_PCT,
-    slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:PAPER_MAX_AUTO_TRADE_USDT,
+    slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,maxAutoTradeUsdt:Number.isFinite(Number(paperAccount?.dailyRisk?.lastEquity))?Number((Number(paperAccount.dailyRisk.lastEquity)*(PAPER_MAX_AUTO_TRADE_PCT/100)).toFixed(6)):null,
+    maxAutoTradePct:PAPER_MAX_AUTO_TRADE_PCT,
     maxDailyAutoTrades:null,maxAccountDrawdownPct:PAPER_MAX_ACCOUNT_DRAWDOWN_PCT,
     maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,accountRiskStopped:!!paperAccount?.accountRisk?.stopped,
-    riskStopMethod:"$2 daily loss stop, 5% account drawdown lock, $5 max trade, no daily trade-count cap; owner can stop automatic mode manually, pause after two consecutive losses, validated books, 0.10% max spread, and persisted ledger confirmation"};
+    riskStopMethod:"$2 daily loss stop, 5% account drawdown lock, maximum automatic trade size of 30% of marked-to-market equity (also limited by available cash, inventory and order-book depth), no daily trade-count cap, pause after two consecutive losses, validated books, 0.10% maximum BTC spread, and persisted ledger confirmation"};
 }
 function paperSnapshot() {
   if (!paperAccount) return {initialized:false,message:"Choose any starting amount of at least $50 USDT, then start your paper test.",...paperRiskStatus()};
@@ -640,7 +641,7 @@ async function executeAutoPaperBTC(markets) {
   if(!Number.isFinite(fee)||fee<0||fee>0.5)return {skipped:"Safety lock: invalid or excessive fee setting."};
   const equity=Number(risk.equity);
   if(!Number.isFinite(equity)||equity<=0)return {skipped:"Safety lock: invalid account equity."};
-  const positionCap=Math.min(PAPER_MAX_AUTO_TRADE_USDT,equity*0.10);
+  const positionCap=equity*(PAPER_MAX_AUTO_TRADE_PCT/100);
   const routes=[];
   for(const buy of markets)for(const sell of markets){
     if(buy.exchange===sell.exchange)continue;
@@ -759,7 +760,7 @@ const paperBootstrapTimer = setInterval(() => { if (!paperAccount || !paperAuto.
 paperBootstrapTimer.unref?.();
 // Automatic paper mode runs continuously in simulation only. No exchange orders are sent.
 
-app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; automatic paper execution currently remains BTCUSDT only; there is no daily trade-count cap; $5 maximum automatic notional per trade, $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $1.00 minimum estimated net after fees and slippage reserve plus 0.10% minimum net return, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
+app.get("/api/paper/auto/state",requirePaperAdmin,(_req,res)=>res.set("Cache-Control","no-store, no-cache, must-revalidate").json({...paperAuto,...paperRiskStatus(),buildVersion:PAPER_BUILD_VERSION,intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,mode:"PAPER ONLY",scope:"Every five-minute cycle scans all 60 configured USDT pairs across Binance, Bybit, OKX and MEXC; this legacy owner paper account executes BTCUSDT only; maximum automatic notional is 30% of marked-to-market equity, further limited by available cash, sellable coin inventory and live order-book depth; $2 daily mark-to-market loss stop, 5% account drawdown lock, pause after two consecutive automatic losses, $0.01 minimum positive net after fees and slippage reserve, maximum 0.10% BTC spread, and no trade unless fresh order-book and Supabase checks pass. Owner stop is persistent until explicitly started again."}));
 app.post("/api/paper/auto/start",requirePaperAdmin,async(req,res)=>{
   const capital=Number(req.body?.initialCapital ?? PAPER_MIN_START_CAPITAL_USDT);
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)return res.status(400).json({error:"Starting paper capital must be at least $50 USDT. Enter a valid amount."});
