@@ -1615,7 +1615,9 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
     try{
       result=await bybitTestnet.placeLimitOrder(credentials,{symbol,side,qty,price,orderLinkId});
     }catch(error){
-      await updateTestnetOrder(uid,orderLinkId,{status:"Rejected",response:{environment:"testnet",error:String(error.message||"Testnet rejected the order.").slice(0,300),bybitCode:error.bybitCode||null}});
+      const knownRejected=Number.isFinite(error.bybitCode);
+      await updateTestnetOrder(uid,orderLinkId,{status:knownRejected?"Rejected":"Unknown",response:{environment:"testnet",error:String(error.message||"Testnet order outcome is not yet known.").slice(0,300),bybitCode:knownRejected?error.bybitCode:null,reconciliationRequired:!knownRejected}});
+      if(!knownRejected) return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"The Testnet request timed out before its result was confirmed. Do not submit it again; use Refresh history to check whether Bybit accepted it."});
       throw error;
     }
     try{
