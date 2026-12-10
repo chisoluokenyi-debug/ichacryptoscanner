@@ -1619,8 +1619,10 @@ async function updateLiveOrder(userId,orderLinkId,patch){
   const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{method:"PATCH",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({...patch,updated_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
   if(!r.ok) throw new Error("Could not update your live order record.");
 }
-async function liveOrderHistory(userId){
-  const q=new URLSearchParams({select:"id,exchange,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+userId,order:"created_at.desc",limit:"50"});
+async function liveOrderHistory(userId,exchange=null){
+  const filters={select:"id,exchange,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+userId,order:"created_at.desc",limit:"50"};
+  if(exchange) filters.exchange="eq."+exchange;
+  const q=new URLSearchParams(filters);
   const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
   if(!r.ok) throw new Error("Could not load your live order history.");
   return r.json();
@@ -1990,8 +1992,8 @@ app.get("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
   const exchange=String(req.params.exchange||"").toLowerCase();
   if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
   try{
-    const rows=await liveOrderHistory(req.customer.id);
-    res.set("Cache-Control","no-store").json({orders:(rows||[]).filter(row=>row.exchange===exchange)});
+    const rows=await liveOrderHistory(req.customer.id,exchange);
+    res.set("Cache-Control","no-store").json({orders:rows||[]});
   }catch(error){res.status(503).json({error:error.message||"Could not load exchange order history."});}
 });
 app.post("/api/customer/live/:exchange/orders/:orderLinkId/refresh",customerAuth,async(req,res)=>{
@@ -2000,11 +2002,13 @@ app.post("/api/customer/live/:exchange/orders/:orderLinkId/refresh",customerAuth
   try{
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
-    if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"This submission has no confirmed exchange order ID. Check the exchange app before any retry."});
     const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
-    const remote=await multiLive.fetchOrder(exchange,credentials,row.order_id,row.symbol);
-    if(remote) await updateLiveOrder(req.customer.id,row.order_link_id,{status:String(remote.status||row.status),response:{environment:"mainnet",orderId:String(remote.id||row.order_id),filled:Number(remote.filled||0),remaining:Number(remote.remaining||0),average:Number(remote.average||0),cost:Number(remote.cost||0),lastCheckedAt:new Date().toISOString()}});
-    res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(req.customer.id,row.order_link_id),remote:remote?publicLiveOrder(remote):null,message:remote?"Order status refreshed from the exchange.":"Order is not present in the exchange's open-order response; check exchange order history for its final state."});
+    const pending=String(row.order_id||"").startsWith("pending_");
+    const remote=pending
+      ?await multiLive.fetchOrderByClientId(exchange,credentials,String(row.order_link_id).replace(/^icha_/,""),row.symbol)
+      :await multiLive.fetchOrder(exchange,credentials,row.order_id,row.symbol);
+    if(remote) await updateLiveOrder(req.customer.id,row.order_link_id,{order_id:String(remote.id||row.order_id),status:String(remote.status||"open"),response:{environment:"mainnet",orderId:String(remote.id||row.order_id),clientOrderId:remote.clientOrderId||String(row.order_link_id).replace(/^icha_/,""),filled:Number(remote.filled||0),remaining:Number(remote.remaining||0),average:Number(remote.average||0),cost:Number(remote.cost||0),lastCheckedAt:new Date().toISOString()}});
+    res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(req.customer.id,row.order_link_id),remote:remote?publicLiveOrder(remote):null,message:remote?(pending?"The previously uncertain order was found and reconciled.":"Order status refreshed from the exchange."):"No matching order was found yet. The request remains blocked to prevent a duplicate; check exchange order history and try Reconcile again."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not refresh live exchange order."});}
 });
 app.post("/api/customer/live/:exchange/orders/:orderLinkId/cancel",customerAuth,async(req,res)=>{
@@ -2013,8 +2017,13 @@ app.post("/api/customer/live/:exchange/orders/:orderLinkId/cancel",customerAuth,
   try{
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
-    if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"The exchange order ID is not confirmed. Check the exchange app before attempting cancellation."});
     const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
+    if(String(row.order_id||"").startsWith("pending_")){
+      const remote=await multiLive.fetchOrderByClientId(exchange,credentials,String(row.order_link_id).replace(/^icha_/,""),row.symbol);
+      if(!remote?.id) return res.status(409).json({error:"The order is still not confirmed by the exchange. It remains blocked; check exchange order history before retrying."});
+      await updateLiveOrder(req.customer.id,row.order_link_id,{order_id:String(remote.id),status:String(remote.status||"open"),response:{environment:"mainnet",orderId:String(remote.id),clientOrderId:remote.clientOrderId||String(row.order_link_id).replace(/^icha_/,"")}});
+      row.order_id=String(remote.id);
+    }
     const result=await multiLive.cancelOrder(exchange,credentials,row.order_id,row.symbol);
     await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequestedAt:new Date().toISOString()}});
     res.set("Cache-Control","no-store").json({ok:true,result:publicLiveOrder(result||{}),message:"Cancellation request sent. Refresh the order to confirm its final status."});
