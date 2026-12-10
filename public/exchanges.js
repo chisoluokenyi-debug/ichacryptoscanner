@@ -23,7 +23,7 @@
     if(!token()) return;
     try {
       const data=await request("/api/customer/exchanges");
-      for(const exchange of ["bybit","binance","okx","mexc"]) {
+      for(const exchange of ["bybit","binance","okx","mexc","bitget"]) {
         const item=(data.connections||[]).find(x=>x.exchange_id===exchange);
         if(!item){status(exchange,"No "+exchange.toUpperCase()+" account connected yet.");continue;}
         const when=item.last_verified_at?new Date(item.last_verified_at).toLocaleString():"not verified";
@@ -31,7 +31,7 @@
         status(exchange,exchange.toUpperCase()+" connection: "+item.connection_status+" · Last verified: "+when,verified);
       }
     } catch(error) {
-      for(const exchange of ["bybit","binance","okx","mexc"]) status(exchange,error.message);
+      for(const exchange of ["bybit","binance","okx","mexc","bitget"]) status(exchange,error.message);
     }
   }
   async function connectBybit(event) {
@@ -86,7 +86,7 @@
   function init() {
     $("bybit-connect-form")?.addEventListener("submit",connectBybit);
     $("bybit-verify-saved")?.addEventListener("click",verifyBybit);
-    for(const exchange of ["binance","okx","mexc"]) {
+    for(const exchange of ["binance","okx","mexc","bitget"]) {
       $(exchange+"-connect-form")?.addEventListener("submit",event=>connectOther(exchange,event));
       $(exchange+"-disconnect")?.addEventListener("click",()=>disconnect(exchange));
     }
