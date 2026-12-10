@@ -1595,7 +1595,8 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
           return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,reconciled:true,order:await liveOrderRow(uid,orderLinkId),message:"The previous real order was found and reconciled. No duplicate order was sent."});
         }
       }
-      return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This order request was already recorded. No duplicate real-money order was sent."});
+      const pendingReconciliation=["Submitting","Unknown","PendingReconciliation"].includes(previous.status);
+      return res.status(pendingReconciliation?202:200).set("Cache-Control","no-store").json({ok:true,duplicate:true,pendingReconciliation,order:previous,message:pendingReconciliation?"The earlier request may have reached Bybit, but its status is not confirmed yet. Do not submit another order; use Reconcile in the order history.":"This order request was already recorded. No duplicate real-money order was sent."});
     }
     const credentials=await loadVaultCredentials(uid,"bybit");
     const verification=await bybitLive.verify(credentials);
