@@ -101,6 +101,11 @@
     }catch(error){status(error.message);}
     finally{button.disabled=false;}
   }
+  function loadLivePanel(){
+    if(!token())return;
+    loadAccount().catch(e=>status(e.message));
+    loadOrders().catch(e=>status(e.message));
+  }
   document.addEventListener("DOMContentLoaded",()=>{
     $("bybit-live-refresh")?.addEventListener("click",()=>loadAccount().catch(e=>status(e.message)));
     $("bybit-live-orders-refresh")?.addEventListener("click",()=>loadOrders().catch(e=>status(e.message)));
@@ -109,9 +114,7 @@
     $("bybit-live-orders")?.addEventListener("click",event=>{
       const button=event.target.closest("button[data-action]");if(button)orderAction(button);
     });
-    if(token()){
-      loadAccount().catch(e=>status(e.message));
-      loadOrders().catch(e=>status(e.message));
-    }
+    if(token())loadLivePanel();
   });
+  window.addEventListener("icha:session-ready",loadLivePanel);
 })();
