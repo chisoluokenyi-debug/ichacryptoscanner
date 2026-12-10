@@ -829,7 +829,7 @@ app.post("/api/paper/auto/stop",requirePaperAdmin,async(_req,res)=>{
 });
 
 
-/* Customer accounts and encrypted exchange-key vault. No trading endpoints. */
+/* Customer accounts, encrypted exchange-key vault and permission-only verification endpoints. */
 const crypto = require("crypto");
 const exchangeVerification = require("./lib/customer-exchange-verification");
 const CUSTOMER_EXCHANGES = new Set(["binance","bybit","okx","mexc","bitget"]);
