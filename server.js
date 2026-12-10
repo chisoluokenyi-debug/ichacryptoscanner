@@ -1496,6 +1496,27 @@ async function verifyBybitCredentials(credentials) {
   };
 }
 
+async function verifyBitgetCredentials(credentials) {
+  const apiKey=String(credentials?.apiKey||"").trim();
+  const secret=String(credentials?.secret||"").trim();
+  const passphrase=String(credentials?.passphrase||"").trim();
+  if(!apiKey||!secret||!passphrase) { const error=new Error("Bitget API key, secret and passphrase are all required."); error.status=400; throw error; }
+  const timestamp=String(Date.now());
+  const requestPath="/api/v3/account/info";
+  const signature=crypto.createHmac("sha256",secret).update(timestamp+"GET"+requestPath).digest("base64");
+  const response=await fetch("https://api.bitget.com"+requestPath,{
+    method:"GET",
+    headers:{"ACCESS-KEY":apiKey,"ACCESS-SIGN":signature,"ACCESS-TIMESTAMP":timestamp,"ACCESS-PASSPHRASE":passphrase,"Content-Type":"application/json","locale":"en-US"},
+    cache:"no-store",signal:AbortSignal.timeout(10000)
+  });
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok||payload.code!=="00000"||!payload.data) { const error=new Error("Bitget rejected the API credentials. Check the key, secret, passphrase and API-key IP restrictions."); error.status=400; throw error; }
+  const permissions=Array.isArray(payload.data.permissions)?payload.data.permissions.map(x=>String(x).toLowerCase()):[];
+  const permType=String(payload.data.permType||"").toLowerCase().replace(/_/g,"-");
+  if(permissions.some(x=>["withdraw","transfer","wallet_transfer","wallet-transfer"].includes(x))) { const error=new Error("This Bitget API key has withdrawal or transfer permission. Remove those permissions and reconnect."); error.status=400; throw error; }
+  if(!["read-and-write","read_write"].includes(permType)||!permissions.includes("uta_trade")) { const error=new Error("This Bitget key must have read-and-write UTA trading permission, with withdrawals and transfers disabled."); error.status=400; throw error; }
+  return {accountType:"UTA",spotTradeEnabled:true,apiKeyLast4:apiKey.slice(-4),permissions,verifiedAt:new Date().toISOString()};
+}
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
   try {
     const base=process.env.SUPABASE_URL.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -1514,6 +1535,34 @@ function allowBybitVerification(userId) {
   return true;
 }
 
+const bitgetVerificationAttempts = new Map();
+function allowBitgetVerification(userId) {
+  const now=Date.now(),recent=(bitgetVerificationAttempts.get(userId)||[]).filter(time=>now-time<15*60*1000);
+  if(recent.length>=10) return false;
+  recent.push(now); bitgetVerificationAttempts.set(userId,recent); return true;
+}
+app.post("/api/customer/exchanges/bitget/connect",customerAuth,async(req,res)=>{
+  if(!allowBitgetVerification(req.customer.id)) return res.status(429).json({error:"Too many Bitget verification attempts. Wait 15 minutes and try again."});
+  try {
+    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption is not configured. The connection was not saved."});
+    const credentials={apiKey:typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"",secret:typeof req.body?.secret==="string"?req.body.secret.trim():"",passphrase:typeof req.body?.passphrase==="string"?req.body.passphrase.trim():""};
+    if(credentials.apiKey.length<8||credentials.secret.length<8||!credentials.passphrase||credentials.apiKey.length>512||credentials.secret.length>512||credentials.passphrase.length>256) return res.status(400).json({error:"Enter a valid Bitget API key, secret and passphrase."});
+    const verification=await verifyBitgetCredentials(credentials);
+    const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok) return res.status(503).json({error:"Bitget verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your Bitget API key is verified and saved encrypted. No orders were placed; live Bitget order execution is not enabled yet."});
+  } catch(error) { res.status(error.status||503).json({error:error.status===400?error.message:"Bitget verification is temporarily unavailable. Check the credentials and try again."}); }
+});
+app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
+  if(!allowBitgetVerification(req.customer.id)) return res.status(429).json({error:"Too many Bitget verification attempts. Wait 15 minutes and try again."});
+  try {
+    const credentials=await loadVaultCredentials(req.customer.id,"bitget");
+    const verification=await verifyBitgetCredentials(credentials);
+    const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok) throw new Error("Could not update the verified Bitget connection status.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your saved Bitget API key is verified. No orders were placed; live Bitget order execution is not enabled yet."});
+  } catch(error) { const status=error.status||(/No saved Bitget/.test(error.message)?404:503); res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bitget connection."}); }
+});
 app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
   if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many Bybit verification attempts. Wait 15 minutes and try again."});
   try {

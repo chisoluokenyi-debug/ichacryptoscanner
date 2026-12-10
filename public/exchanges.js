@@ -58,6 +58,31 @@
     } catch(error){status("bybit",error.message||"Could not verify saved Bybit connection.");}
     finally{button.disabled=false;}
   }
+  async function connectBitget(event) {
+    event.preventDefault();
+    const button=$("bitget-connect-submit");
+    const apiKey=$("bitget-api-key")?.value.trim()||"";
+    const secret=$("bitget-api-secret")?.value.trim()||"";
+    const passphrase=$("bitget-passphrase")?.value||"";
+    if(!apiKey||!secret||!passphrase){status("bitget","Enter the Bitget API key, secret and passphrase.");return;}
+    if(!$("bitget-no-withdrawals")?.checked){status("bitget","Confirm that withdrawals and transfers are disabled.");return;}
+    button.disabled=true;button.textContent="Verifying securely…";
+    status("bitget","Verifying Bitget permissions. No orders will be placed.");
+    try {
+      const data=await request("/api/customer/exchanges/bitget/connect","POST",{apiKey,secret,passphrase});
+      $("bitget-connect-form").reset();
+      status("bitget",data.message+" Key: …"+data.apiKeyLast4+".",true);
+    } catch(error){status("bitget",error.message||"Could not verify Bitget.");}
+    finally{button.disabled=false;button.textContent="Connect and verify Bitget";}
+  }
+  async function verifyBitget() {
+    const button=$("bitget-verify-saved");button.disabled=true;
+    try {
+      const data=await request("/api/customer/exchanges/bitget/verify","POST",{});
+      status("bitget",data.message+" Key: …"+data.apiKeyLast4+".",true);
+    } catch(error){status("bitget",error.message||"Could not verify saved Bitget connection.");}
+    finally{button.disabled=false;}
+  }
   async function disconnect(exchange) {
     const button=$(exchange+"-disconnect");
     if(!window.confirm("Disconnect your saved "+exchange.toUpperCase()+" API key from ICHA Crypto Scanner?"))return;
@@ -86,7 +111,10 @@
   function init() {
     $("bybit-connect-form")?.addEventListener("submit",connectBybit);
     $("bybit-verify-saved")?.addEventListener("click",verifyBybit);
-    for(const exchange of ["binance","okx","mexc","bitget"]) {
+    $("bitget-connect-form")?.addEventListener("submit",connectBitget);
+    $("bitget-verify-saved")?.addEventListener("click",verifyBitget);
+    $("bitget-disconnect")?.addEventListener("click",()=>disconnect("bitget"));
+    for(const exchange of ["binance","okx","mexc"]) {
       $(exchange+"-connect-form")?.addEventListener("submit",event=>connectOther(exchange,event));
       $(exchange+"-disconnect")?.addEventListener("click",()=>disconnect(exchange));
     }
