@@ -3,7 +3,9 @@
   const $ = id => document.getElementById(id);
   const token = () => localStorage.getItem("icha_customer_access_token") || "";
   const exchanges = ["binance","okx","mexc","bitget"];
-  const state = { account:null, pending:null, busy:false };
+  let savedPending = null;
+  try { savedPending = JSON.parse(localStorage.getItem("icha_multi_live_pending_order") || "null"); } catch (_) {}
+  const state = { account:null, pending:savedPending && /^[a-f0-9]{32}$/i.test(savedPending.requestId || "") ? savedPending : null, busy:false };
   async function request(path,method="GET",body) {
     if(!token()) throw new Error("Sign in before using manual live trading.");
     const response=await fetch(path,{method,headers:{Authorization:"Bearer "+token(),Accept:"application/json","Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
