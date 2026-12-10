@@ -1141,6 +1141,7 @@ async function customerPaperExecute(account,results,state) {
   const candidates=(results||[]).filter(r=>r&&fundedSymbols.has(r.symbol)&&Array.isArray(r.markets)&&r.markets.length>=2);
   const diagnostics={pairsConsidered:candidates.length,liveVenuePairs:0,noFreshVenuePairs:0,spreadRejected:0,priceMoveRejected:0,
     unfundedRoutes:0,depthRejected:0,fillableRoutes:0,positiveNetRoutes:0,belowProfitThreshold:0,selectedSymbols:[...fundedSymbols],bySymbol:{}};
+  const executedTrades=[];
   const symbolStats=symbol=>diagnostics.bySymbol[symbol]||(diagnostics.bySymbol[symbol]={liveExchanges:[],noFreshVenuePairs:false,spreadRejected:0,priceMoveRejected:0,unfundedRoutes:0,depthRejected:0,fillableRoutes:0,positiveNetRoutes:0,belowProfitThreshold:0,lastCheckedAt:new Date().toISOString(),routeNotes:[]});
   let lastReason="No fully fillable multi-coin route cleared fees and the slippage reserve.";
   for(const candidate of candidates){
@@ -1205,11 +1206,20 @@ async function customerPaperExecute(account,results,state) {
       quantity:q,buyAverage:bought.quote/q,sellAverage:sold.quote/q,buyFee,sellFee,netPnl:netAfterReserve,
       grossPnl:sold.quote-bought.quote,slippageReserveUsdt:reserve,netAfterReserve,
       netPercent:netAfterReserve/bought.quote*100,notionalUsdt:bought.quote,automatic:true,mode:"PAPER"};
-    account.trades.unshift(trade);state.lastTrade=trade;state.executionDiagnostics={...diagnostics,executed:true};
+    account.trades.unshift(trade);
+    executedTrades.push(trade);
+    state.lastTrade=trade;
     const after=customerPaperRisk(account,results);
-    return after.stopped?{trade,stopped:true,skipped:after.reason}:{trade};
+    if(after.stopped){
+      state.executionDiagnostics={...diagnostics,executed:true,tradesExecuted:executedTrades.length,updatedAt:new Date().toISOString()};
+      return {trade,trades:executedTrades,stopped:true,skipped:after.reason};
+    }
+    // Continue through the other funded symbols. Each symbol can execute at most
+    // one route in this cycle; cash, inventory, the 30% per-trade cap and risk
+    // checks are recalculated/checked against the updated virtual account.
   }
-  state.executionDiagnostics={...diagnostics,executed:false,updatedAt:new Date().toISOString()};
+  state.executionDiagnostics={...diagnostics,executed:executedTrades.length>0,tradesExecuted:executedTrades.length,updatedAt:new Date().toISOString()};
+  if(executedTrades.length)return {trade:executedTrades[executedTrades.length-1],trades:executedTrades,diagnostics};
   const blockers=[];
   if(diagnostics.priceMoveRejected)blockers.push(diagnostics.priceMoveRejected+" route checks rejected by the "+PAPER_MAX_PRICE_MOVE_PCT+"% price-movement safety filter");
   if(diagnostics.spreadRejected)blockers.push(diagnostics.spreadRejected+" route checks rejected by the spread limit");
@@ -1240,6 +1250,7 @@ async function customerPaperRunCycle() {
         if(!account.initialCapital){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError="Paper account requires initialization.";await customerPaperSave(uid,{...row,scanner_state:state});continue;}
         state.scans=(Number(state.scans)||0)+1;state.lastScanAt=new Date().toISOString();
         state.scannedPairs=results.length;state.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
+        state.tradesExecutedLastCycle=0;
         state.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
         try {
           account=migrateCustomerPaperAccount(account,results);
@@ -1248,6 +1259,8 @@ async function customerPaperRunCycle() {
           else {
             const outcome=await customerPaperExecute(account,results,state);
             state.lastError=outcome.skipped||null;
+            state.tradesExecutedLastCycle=Array.isArray(outcome.trades)?outcome.trades.length:(outcome.trade?1:0);
+            state.tradesExecutedTotal=(Number(state.tradesExecutedTotal)||0)+state.tradesExecutedLastCycle;
             if(outcome.trade)state.lastTrade=outcome.trade;
             if(outcome.stopped){row.scanner_enabled=false;row.scanner_stopped=true;}
           }
