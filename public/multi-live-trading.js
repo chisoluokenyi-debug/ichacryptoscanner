@@ -8,7 +8,7 @@
     if(!token()) throw new Error("Sign in before using manual live trading.");
     const response=await fetch(path,{method,headers:{Authorization:"Bearer "+token(),Accept:"application/json","Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store"});
     const data=await response.json().catch(()=>({}));
-    if(!response.ok&&response.status!==202) throw new Error(data.error||"Exchange request failed.");
+    if(!response.ok&&response.status!==202){const error=new Error(data.error||"Exchange request failed.");error.status=response.status;throw error;}
     return data;
   }
   function current(){return $("multi-live-exchange")?.value||"binance";}
@@ -94,6 +94,7 @@
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
     const id=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
     state.pending={requestId:id,exchange:current(),symbol:$("multi-live-symbol").value.trim().toUpperCase(),side:$("multi-live-side").value,qty:Number($("multi-live-qty").value),price:Number($("multi-live-price").value)};
+    localStorage.setItem("icha_multi_live_pending_order",JSON.stringify(state.pending));
     return id;
   }
   async function submitOrder(event){
@@ -111,10 +112,10 @@
       const id=requestId();
       const data=await request("/api/customer/live/"+current()+"/orders","POST",{...order,requestId:id,confirmRealMoney:true});
       if(data.pendingReconciliation){say(data.message);return;}
-      state.pending=null;$("multi-live-confirm").checked=false;
+      state.pending=null;localStorage.removeItem("icha_multi_live_pending_order");$("multi-live-confirm").checked=false;
       say(data.message||"Order request processed.",true);
       await loadOrders();await loadAccount();
-    }catch(error){say(error.message+" If the exchange timed out, do not submit a new order; check the exchange app and refresh history.");}
+    }catch(error){if(error.status===400){state.pending=null;localStorage.removeItem("icha_multi_live_pending_order");}say(error.message+" If the exchange timed out, do not submit a new order; check the exchange app and refresh history.");}
     finally{state.busy=false;button.disabled=false;button.textContent="Place real Spot limit order";}
   }
   async function orderAction(button){
@@ -130,6 +131,6 @@
     loadAccount().catch(e=>say(e.message));
     loadOrders().catch(e=>say(e.message));
   }
-  document.addEventListener("DOMContentLoaded",()=>{makePanel();if(token())load();});
+  document.addEventListener("DOMContentLoaded",()=>{try{state.pending=JSON.parse(localStorage.getItem("icha_multi_live_pending_order")||"null");}catch(_){state.pending=null;}makePanel();if(state.pending)say("An earlier order request is unresolved. Check that exchange account before attempting another order.");if(token())load();});
   window.addEventListener("icha:session-ready",()=>{if(!$("multi-live-panel"))makePanel();load();});
 })();
