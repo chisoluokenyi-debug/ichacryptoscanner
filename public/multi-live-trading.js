@@ -82,13 +82,13 @@
       for(const value of [order.symbol,order.side,order.qty,order.price,order.status]){const td=document.createElement("td");td.textContent=String(value??"—");tr.appendChild(td);}
       const td=document.createElement("td");
       if(String(order.order_id||"").startsWith("pending_")||["Submitting","Unknown","PendingReconciliation"].includes(order.status)){const p=document.createElement("span");p.textContent="Check exchange app; submission uncertain";td.appendChild(p);}
-      else if(!["closed","filled","canceled","cancelled","rejected","Cancelled","Filled","Rejected","CancelRequested"].includes(String(order.status))){for(const [action,label] of [["refresh","Refresh"],["cancel","Cancel"]]){const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=label;b.dataset.action=action;b.dataset.linkId=order.order_link_id;b.style.marginRight="5px";td.appendChild(b);}}
+      else if(!["closed","filled","canceled","cancelled","rejected","Cancelled","Filled","Rejected"].includes(String(order.status))){for(const [action,label] of [["refresh","Refresh"],["cancel","Cancel"]]){const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=label;b.dataset.action=action;b.dataset.linkId=order.order_link_id;b.style.marginRight="5px";td.appendChild(b);}}
       else td.textContent="—";
       tr.appendChild(td);tbody.appendChild(tr);
     }
     table.appendChild(tbody);wrap.appendChild(table);root.appendChild(wrap);
   }
-  async function loadOrders(){const data=await request("/api/customer/live/"+current()+"/orders");renderOrders(data.orders||[]);}
+  async function loadOrders(){const data=await request("/api/customer/live/"+current()+"/orders");const rows=data.orders||[];if(state.pending&&state.pending.exchange===current()&&rows.some(row=>row.order_link_id==="icha_"+state.pending.requestId&&!String(row.order_id||"").startsWith("pending_"))){state.pending=null;localStorage.removeItem("icha_multi_live_pending_order");}renderOrders(rows);}
   function requestId(){
     if(state.pending)return state.pending.requestId;
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
