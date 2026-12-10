@@ -1956,6 +1956,11 @@ app.post("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
     if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
     const previous=await liveOrderRow(uid,orderLinkId);
     if(previous) return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already recorded. No duplicate order was sent."});
+    const pendingQuery=new URLSearchParams({select:"order_id,order_link_id,status",user_id:"eq."+uid,exchange:"eq."+exchange,status:"in.(Submitting,Unknown,PendingReconciliation)",limit:"1"});
+    const pendingResponse=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+pendingQuery,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+    if(!pendingResponse.ok) throw new Error("Could not check for unresolved live orders. No new order was sent.");
+    const unresolved=await pendingResponse.json();
+    if(Array.isArray(unresolved)&&unresolved.length) return res.status(409).json({error:"An earlier order on this exchange has an unresolved submission. Check the exchange app and contact support to reconcile it before placing another order."});
     const credentials=await loadVaultCredentials(uid,exchange);
     const placeholder="pending_"+orderLinkId;
     await saveLiveOrderIntent(uid,{user_id:uid,exchange,order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,maxOrderNotionalUsdt:25,maxAllocationPct:30}});
