@@ -814,6 +814,17 @@ function encryptSecret(value) {
   return {v:1,iv:iv.toString("base64"),tag:cipher.getAuthTag().toString("base64"),data:data.toString("base64")};
 }
 
+function decryptSecret(envelope) {
+  const key = vaultConfig();
+  if (!key) throw new Error("Exchange vault encryption is not configured.");
+  if (!envelope || envelope.v !== 1 || !envelope.iv || !envelope.tag || !envelope.data)
+    throw new Error("Saved exchange credentials have an unsupported format.");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, Buffer.from(envelope.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(envelope.tag, "base64"));
+  const clear = Buffer.concat([decipher.update(Buffer.from(envelope.data, "base64")), decipher.final()]).toString("utf8");
+  return JSON.parse(clear);
+}
+
 
 /* Email-only customer registration. Accounts are confirmed server-side; no OTP is sent. */
 const registrationAttempts = new Map();
@@ -1328,8 +1339,8 @@ app.post("/api/customer/paper/reset",customerAuth,async(req,res)=>{
   finally{customerPaperLocks.delete(uid);}
 });
 
-async function vaultRequest(method,userId,exchangeId,encrypted) {
-  const base=(process.env.SUPABASE_URL||"").replace(/\/$/,"");
+async function vaultRequest(method,userId,exchangeId,encrypted,status="saved",verifiedAt=null) {
+  const base=(process.env.SUPABASE_URL||"").replace(/\/$/, "");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   const url=base+"/rest/v1/exchange_connections";
   const headers={apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"return=minimal"};
@@ -1337,8 +1348,62 @@ async function vaultRequest(method,userId,exchangeId,encrypted) {
     const q=new URLSearchParams({user_id:"eq."+userId,exchange_id:"eq."+exchangeId});
     return fetch(url+"?"+q,{method,headers});
   }
-  const body={user_id:userId,exchange_id:exchangeId,encrypted_credentials:encrypted,connection_status:"saved",updated_at:new Date().toISOString()};
+  const body={user_id:userId,exchange_id:exchangeId,encrypted_credentials:encrypted,connection_status:status,last_verified_at:verifiedAt,updated_at:new Date().toISOString()};
   return fetch(url+"?on_conflict=user_id,exchange_id",{method:"POST",headers:{...headers,Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
+}
+
+async function loadVaultCredentials(userId,exchangeId) {
+  const base=(process.env.SUPABASE_URL||"").replace(/\/$/, "");
+  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if(!base||!key) throw new Error("Secure customer exchange storage is not configured.");
+  const q=new URLSearchParams({select:"encrypted_credentials",user_id:"eq."+userId,exchange_id:"eq."+exchangeId,limit:"1"});
+  const response=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+  if(!response.ok) throw new Error("Could not retrieve the saved exchange connection.");
+  const rows=await response.json();
+  if(!Array.isArray(rows)||!rows[0]?.encrypted_credentials) throw new Error("No saved Bybit API connection was found.");
+  return decryptSecret(rows[0].encrypted_credentials);
+}
+
+async function verifyBybitCredentials(credentials) {
+  const apiKey=String(credentials?.apiKey||"").trim();
+  const secret=String(credentials?.secret||"").trim();
+  if(!apiKey||!secret) throw new Error("The saved Bybit credentials are incomplete.");
+  const timestamp=String(Date.now()),recvWindow="5000",queryString="";
+  const signature=crypto.createHmac("sha256",secret).update(timestamp+apiKey+recvWindow+queryString).digest("hex");
+  const response=await fetch("https://api.bybit.com/v5/user/query-api",{
+    method:"GET",
+    headers:{
+      "X-BAPI-API-KEY":apiKey,
+      "X-BAPI-SIGN":signature,
+      "X-BAPI-SIGN-TYPE":"2",
+      "X-BAPI-TIMESTAMP":timestamp,
+      "X-BAPI-RECV-WINDOW":recvWindow,
+      "Accept":"application/json"
+    },
+    cache:"no-store",
+    signal:AbortSignal.timeout(10000)
+  });
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok||Number(payload.retCode)!==0||!payload.result) {
+    const error=new Error("Bybit rejected the API key. Check that it is active and that you used a system-generated HMAC key.");
+    error.status=400;
+    throw error;
+  }
+  const walletPermissions=Array.isArray(payload.result.permissions?.Wallet)?payload.result.permissions.Wallet:[];
+  const dangerous=walletPermissions.some(permission=>["Withdraw","AccountTransfer","SubMemberTransfer","SubMemberTransferList"].includes(permission));
+  if(dangerous) {
+    const error=new Error("This API key includes withdrawal or transfer permission. Remove those permissions in Bybit and connect again.");
+    error.status=400;
+    throw error;
+  }
+  const spotPermissions=Array.isArray(payload.result.permissions?.Spot)?payload.result.permissions.Spot:[];
+  return {
+    accountType:Number(payload.result.uta)===1?"UNIFIED":"BYBIT",
+    readOnly:Number(payload.result.readOnly)===1,
+    spotTradeEnabled:spotPermissions.includes("SpotTrade"),
+    apiKeyLast4:apiKey.slice(-4),
+    verifiedAt:new Date().toISOString()
+  };
 }
 
 app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
@@ -1350,6 +1415,49 @@ app.get("/api/customer/exchanges",customerAuth,async(req,res)=>{
     res.set("Cache-Control","no-store").json({connections:await r.json()});
   } catch(e){res.status(503).json({error:e.message});}
 });
+const bybitVerificationAttempts = new Map();
+function allowBybitVerification(userId) {
+  const now=Date.now(),recent=(bybitVerificationAttempts.get(userId)||[]).filter(time=>now-time<15*60*1000);
+  if(recent.length>=10) return false;
+  recent.push(now);
+  bybitVerificationAttempts.set(userId,recent);
+  return true;
+}
+
+app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many Bybit verification attempts. Wait 15 minutes and try again."});
+  try {
+    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption is not configured. The connection was not saved."});
+    const apiKey=typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"";
+    const secret=typeof req.body?.secret==="string"?req.body.secret.trim():"";
+    if(apiKey.length<8||secret.length<8||apiKey.length>512||secret.length>512)
+      return res.status(400).json({error:"Enter a valid Bybit API key and secret."});
+    const verification=await verifyBybitCredentials({apiKey,secret});
+    const encrypted=encryptSecret({apiKey,secret,passphrase:null});
+    const saved=await vaultRequest("POST",req.customer.id,"bybit",encrypted,"verified",verification.verifiedAt);
+    if(!saved.ok) return res.status(503).json({error:"Bybit verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,readOnly:verification.readOnly,spotTradeEnabled:verification.spotTradeEnabled,apiKeyLast4:verification.apiKeyLast4,verifiedAt:verification.verifiedAt,message:"Your Bybit API key is verified and saved securely. No orders were placed."});
+  } catch(error) {
+    const status=error.status||503;
+    res.status(status).json({error:error.status===400?error.message:"Bybit verification is temporarily unavailable. Check the API key and try again."});
+  }
+});
+
+app.post("/api/customer/exchanges/bybit/verify",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many Bybit verification attempts. Wait 15 minutes and try again."});
+  try {
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const verification=await verifyBybitCredentials(credentials);
+    const encrypted=encryptSecret(credentials);
+    const saved=await vaultRequest("POST",req.customer.id,"bybit",encrypted,"verified",verification.verifiedAt);
+    if(!saved.ok) throw new Error("Could not update the verified connection status.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",status:"verified",accountType:verification.accountType,readOnly:verification.readOnly,spotTradeEnabled:verification.spotTradeEnabled,apiKeyLast4:verification.apiKeyLast4,verifiedAt:verification.verifiedAt,message:"Your saved Bybit API key is verified. No orders were placed."});
+  } catch(error) {
+    const status=error.status||(/No saved Bybit/.test(error.message)?404:503);
+    res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bybit connection."});
+  }
+});
+
 app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
   try {
     const exchange=req.params.exchange.toLowerCase();
