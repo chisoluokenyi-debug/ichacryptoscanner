@@ -1555,7 +1555,7 @@ app.post("/api/customer/exchanges/bitget/connect",customerAuth,async(req,res)=>{
     const verification=await verifyBitgetCredentials(credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) return res.status(503).json({error:"Bitget verified the key, but ICHA could not safely save the encrypted connection. Please try again."});
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your Bitget API key is verified and saved encrypted. No orders were placed; live Bitget order execution is not enabled yet."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your Bitget API key is verified and saved encrypted. No orders were placed. Manual Bitget Spot limit orders are available in the dedicated trading panel."});
   } catch(error) { res.status(error.status||503).json({error:error.status===400?error.message:"Bitget verification is temporarily unavailable. Check the credentials and try again."}); }
 });
 app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
@@ -1565,7 +1565,7 @@ app.post("/api/customer/exchanges/bitget/verify",customerAuth,async(req,res)=>{
     const verification=await verifyBitgetCredentials(credentials);
     const saved=await vaultRequest("POST",req.customer.id,"bitget",encryptSecret(credentials),"verified",verification.verifiedAt);
     if(!saved.ok) throw new Error("Could not update the verified Bitget connection status.");
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your saved Bitget API key is verified. No orders were placed; live Bitget order execution is not enabled yet."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bitget",status:"verified",...verification,message:"Your saved Bitget API key is verified. No orders were placed. Manual Bitget Spot limit orders are available in the dedicated trading panel."});
   } catch(error) { const status=error.status||(/No saved Bitget/.test(error.message)?404:503); res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bitget connection."}); }
 });
 app.post("/api/customer/exchanges/bybit/connect",customerAuth,async(req,res)=>{
