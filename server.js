@@ -959,6 +959,7 @@ app.get("/api/customer/me", customerAuth, (req,res) => {
 // Supabase session; customer-supplied IDs are never accepted.
 const CUSTOMER_PAPER_TABLE = "customer_paper_accounts";
 const customerPaperLocks = new Set();
+const customerPaperStopRequests = new Set();
 let customerPaperCycleBusy = false;
 let customerPaperLastCycleAt = null;
 let customerPaperLastCycleError = null;
@@ -1134,7 +1135,7 @@ function migrateCustomerPaperAccount(account,results) {
   migrated.dailyRisk=account.dailyRisk||null;
   return migrated;
 }
-async function customerPaperExecute(account,results,state) {
+async function customerPaperExecute(account,results,state,stopRequested=()=>false) {
   const risk=customerPaperRisk(account,results);
   if(risk.stopped)return {stopped:true,skipped:risk.reason};
   if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop is active; customer paper execution is locked."};
@@ -1273,6 +1274,14 @@ async function customerPaperRunCycle() {
       try {
         if(paperAuto.autoStartBlocked)break;
         const state=row.scanner_state||{};let account=row.account||{};
+        if(customerPaperStopRequests.has(uid)){
+          customerPaperStopRequests.delete(uid);
+          row.scanner_enabled=false;row.scanner_stopped=true;
+          state.lastError="Stopped by account owner.";state.stoppedAt=new Date().toISOString();
+          row.scanner_state=state;
+          await customerPaperSave(uid,row);
+          continue;
+        }
         if(!account.initialCapital){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError="Paper account requires initialization.";await customerPaperSave(uid,{...row,scanner_state:state});continue;}
         state.scans=(Number(state.scans)||0)+1;state.lastScanAt=new Date().toISOString();
         state.scannedPairs=results.length;state.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
@@ -1283,7 +1292,7 @@ async function customerPaperRunCycle() {
           const risk=customerPaperRisk(account,results);
           if(risk.stopped){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError=risk.reason;}
           else {
-            const outcome=await customerPaperExecute(account,results,state);
+            const outcome=await customerPaperExecute(account,results,state,()=>customerPaperStopRequests.has(uid));
             state.lastError=outcome.skipped||null;
             state.tradesExecutedLastCycle=Array.isArray(outcome.trades)?outcome.trades.length:(outcome.trade?1:0);
             state.tradesExecutedTotal=(Number(state.tradesExecutedTotal)||0)+state.tradesExecutedLastCycle;
@@ -1291,6 +1300,12 @@ async function customerPaperRunCycle() {
             if(outcome.stopped){row.scanner_enabled=false;row.scanner_stopped=true;}
           }
         } catch(e){state.lastError=e.message||"Fresh market data or paper risk check unavailable; cycle skipped.";}
+        // Honor an account stop requested while this scan held the account lock.
+        if(customerPaperStopRequests.has(uid)){
+          customerPaperStopRequests.delete(uid);
+          row.scanner_enabled=false;row.scanner_stopped=true;
+          state.lastError="Stopped by account owner.";state.stoppedAt=new Date().toISOString();
+        }
         // Re-check the global emergency stop immediately before persisting. The
         // owner stop can arrive while market scans or Supabase requests are awaiting.
         if(paperAuto.autoStartBlocked){
@@ -1366,7 +1381,12 @@ app.post("/api/customer/paper/start",customerAuth,async(req,res)=>{
   finally{customerPaperLocks.delete(uid);}
 });
 app.post("/api/customer/paper/stop",customerAuth,async(req,res)=>{
-  const uid=req.customer.id;if(customerPaperLocks.has(uid))return res.status(409).json({error:"Your paper account is busy. Try again shortly."});
+  const uid=req.customer.id;
+  if(customerPaperLocks.has(uid)){
+    customerPaperStopRequests.add(uid);
+    res.set("Cache-Control","no-store").json({ok:true,stopping:true,message:"Stop requested. The current scan will cancel remaining executions and save the stopped state."});
+    return;
+  }
   customerPaperLocks.add(uid);
   try{
     const old=await customerPaperGet(uid);if(!old)return res.status(404).json({error:"Create your paper account first."});
