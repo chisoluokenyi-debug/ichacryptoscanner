@@ -31,7 +31,7 @@
 <p class="notice" id="customer-dashboard-status">You are signed in.</p>
 <details class="customer-dashboard-menu" style="margin:14px 0;border:1px solid var(--line,#29445b);border-radius:12px;padding:12px"><summary style="cursor:pointer;font-weight:700;padding:6px">☰ OPEN DASHBOARD MENU</summary>
 <nav aria-label="Dashboard menu" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:9px;margin-top:14px">
-<a class="button" href="#scanner">Paper Scanner</a><a class="button secondary" href="#summary">Market summary</a><a class="button secondary" href="#opportunities">Opportunities &amp; results</a><a class="button secondary" href="#paper-trading">Personal paper account</a><a class="button secondary" href="#paper-total-summary-page">Profit &amp; loss</a><a class="button secondary" href="#paper-history">Trade history</a><a class="button secondary" href="#exchange-connections">Connect Bybit</a><a class="button secondary" href="#other-exchange-connections">More exchange connections</a><a class="button secondary" href="#bybit-testnet">Bybit Testnet order testing</a><a class="button secondary" href="#risk-notice">Risk information</a>
+<a class="button" href="#scanner">Paper Scanner</a><a class="button secondary" href="#summary">Market summary</a><a class="button secondary" href="#opportunities">Opportunities &amp; results</a><a class="button secondary" href="#paper-trading">Personal paper account</a><a class="button secondary" href="#paper-total-summary-page">Profit &amp; loss</a><a class="button secondary" href="#paper-history">Trade history</a><a class="button secondary" href="#exchange-connections">Connect Bybit</a><a class="button secondary" href="#other-exchange-connections">More exchange connections</a><a class="button secondary" href="#bybit-testnet">Bybit Testnet order testing</a><a class="button secondary" href="#bybit-live-trading">Real-money Bybit Spot</a><a class="button secondary" href="#risk-notice">Risk information</a>
 </nav><button id="customer-logout" class="secondary" type="button" style="margin-top:12px">Logout</button></details>
 </section>
 <section class="panel controls" data-dashboard-page id="scanner"><div class="field"><label>OPTIONAL SINGLE COIN</label><input id="symbol" value="BTCUSDT" maxlength="15"></div><div class="field"><label>TRADE SIZE (USDT)</label><input id="budget" type="number" min="10" max="100000" value="100"></div><div class="field"><label>FEE PER SIDE (%)</label><input id="fee" type="number" min="0" max="2" step="0.01" value="0.10"></div><button id="scan" type="button">Scan 60 configured pairs</button><button id="scan-one" type="button" class="secondary">Scan this coin</button></section>
@@ -56,6 +56,26 @@
 <button id="bybit-disconnect" type="button" class="secondary">Disconnect Bybit</button>
 </div>
 <p class="sub">Security: ICHA encrypts the API key and secret before saving them. Credentials are not displayed again or stored in your browser. Use a dedicated system-generated HMAC key. For future spot trading, enable SpotTrade only; keep Withdraw and all transfer permissions disabled. Do not share your API key. This connection feature does not enable live trading.</p>
+</section>
+<section class="panel" data-dashboard-page id="bybit-live-trading">
+<div class="section-head"><div><p class="eyebrow">REAL EXCHANGE EXECUTION</p><h3>Bybit real-money Spot orders</h3></div><span class="muted">Mainnet · real funds</span></div>
+<p class="warning"><b>Real-money warning:</b> Orders sent here can execute using your actual Bybit funds. This panel is manual Spot limit-order execution, not automatic arbitrage. It never transfers funds or enables withdrawals, leverage or futures. Start with an amount you can afford to lose.</p>
+<p class="sub">Connect and verify your Bybit mainnet API key in “Connect Bybit” first. The key must have SpotTrade permission; Withdraw and all transfer permissions must remain disabled. ICHA checks available balances, Bybit's pair rules, a maximum 25 USDT order value and a 30% maximum allocation of the available asset balance. Limit orders may remain open and may not fill.</p>
+<div id="bybit-live-account" class="notice">Sign in and connect a verified Bybit mainnet API key to load real balances.</div>
+<div id="bybit-live-rules" class="sub">Pair quantity and price increments are checked before each order.</div>
+<button id="bybit-live-refresh" type="button" class="secondary">Refresh real account balance</button>
+<h4>Submit a real Spot limit order</h4>
+<form id="bybit-live-order-form" class="customer-auth" autocomplete="off">
+<label for="bybit-live-symbol">USDT Spot pair</label><input id="bybit-live-symbol" value="BTCUSDT" maxlength="15" required>
+<label for="bybit-live-side">Side</label><select id="bybit-live-side"><option value="Buy">Buy</option><option value="Sell">Sell</option></select>
+<label for="bybit-live-qty">Quantity (coin)</label><input id="bybit-live-qty" type="number" min="0.00000001" step="any" required>
+<label for="bybit-live-price">Limit price (USDT)</label><input id="bybit-live-price" type="number" min="0.00000001" step="any" required>
+<label style="display:flex;align-items:flex-start;gap:10px"><input id="bybit-live-confirm" type="checkbox" required style="width:auto;margin-top:3px"> I understand this submits a real order on my Bybit mainnet account and authorise this order.</label>
+<button id="bybit-live-submit" type="submit">Place real Bybit Spot limit order</button>
+</form>
+<p id="bybit-live-status" class="notice" aria-live="polite">Real-money orders are not sent until you complete the confirmation above and approve the browser confirmation.</p>
+<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4>Real Bybit order history</h4><button id="bybit-live-orders-refresh" type="button" class="secondary">Refresh live history</button></div>
+<div id="bybit-live-orders" class="paper-history"><p class="muted">No live orders loaded.</p></div>
 </section>
 <section class="panel" data-dashboard-page id="bybit-testnet">
 <div class="section-head"><div><p class="eyebrow">SAFE ORDER TESTING</p><h3>Bybit Testnet Spot</h3></div><span class="muted">Simulated funds only</span></div>
@@ -106,4 +126,4 @@
 </section>
 <section class="panel paper-panel" data-dashboard-page id="paper-trading"><div class="section-head"><div><p class="eyebrow">CUSTOMER PAPER ACCOUNT</p><h3>Your personal paper scanner</h3></div><span class="muted">Simulation only</span></div><p class="notice">Create your own private virtual account with at least $50 USDT. You control your scanner independently; the owner can stop all customer scanners in an emergency.</p><p class="sub">Your account is separate from every other customer. The scanner checks all 60 configured USDT pairs every five minutes. It automatically simulates trades only for coins with funded virtual inventory; other coins remain scan-only. A scan does not guarantee a trade. No deposits, exchange API keys or real orders are used.</p><div id="paper-history" class="paper-history"><h4>Trade history</h4><p class="notice">Your personal trade history loads after sign-in.</p></div></section>
 <section class="warning" data-dashboard-page id="risk-notice"><b>Important risk notice</b><p>Only a positive estimate is not a guarantee of profit. The scanner assumes you already hold funds and sellable coin inventory on both exchanges. It excludes withdrawal/network fees, taxes, delays, exchange fee discounts and changing prices. Check each exchange order book and your actual fees before trading. Start with paper trading.</p></section>
-<footer>ICHA GLOBAL • Read-only market comparison • No exchange API keys required</footer></main><script src="/app.js?v=22" defer></script><script src="/register.js?v=3" defer></script><script src="/login.js?v=3" defer></script><script src="/exchanges.js?v=2" defer></script><script src="/testnet.js?v=1" defer></script></body></html>
+<footer>ICHA GLOBAL • Read-only market comparison • No exchange API keys required</footer></main><script src="/app.js?v=22" defer></script><script src="/register.js?v=3" defer></script><script src="/login.js?v=3" defer></script><script src="/exchanges.js?v=2" defer></script><script src="/testnet.js?v=1" defer></script><script src="/live-trading.js?v=1" defer></script></body></html>
