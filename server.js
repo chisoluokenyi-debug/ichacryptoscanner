@@ -1,6 +1,7 @@
 const express = require("express");
 const path = require("path");
 const bybitTestnet = require("./lib/bybit-testnet");
+const bybitLive = require("./lib/bybit-live");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -1530,6 +1531,129 @@ app.post("/api/customer/exchanges/bybit/verify",customerAuth,async(req,res)=>{
 });
 
 
+
+
+async function liveOrderRow(userId,orderLinkId){
+  const q=new URLSearchParams({select:"*",user_id:"eq."+userId,order_link_id:"eq."+orderLinkId,limit:"1"});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not retrieve your live order record.");
+  const rows=await r.json();return rows[0]||null;
+}
+async function updateLiveOrder(userId,orderLinkId,patch){
+  const q=new URLSearchParams({user_id:"eq."+userId,order_link_id:"eq."+orderLinkId});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{method:"PATCH",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({...patch,updated_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not update your live order record.");
+}
+async function liveOrderHistory(userId){
+  const q=new URLSearchParams({select:"id,exchange,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+userId,order:"created_at.desc",limit:"50"});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not load your live order history.");
+  return r.json();
+}
+async function saveLiveOrderIntent(uid,order){
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_live_orders",{method:"POST",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify(order),signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not safely record this order before submission. No order was sent.");
+}
+app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
+  try{
+    if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const verification=await bybitLive.verify(credentials);
+    const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
+    const usdt=await bybitLive.getBalance(credentials,"USDT",accountType);
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",environment:"mainnet",spotTradingReady:true,accountType:verification.accountType,balances:{USDT:usdt},maxOrderNotionalUsdt:bybitLive.MAX_ORDER_NOTIONAL_USDT,maxAllocationPct:30,note:"Real Bybit Spot account. Displayed balances are live exchange balances; no order has been placed."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not read the Bybit live account."});}
+});
+app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;
+  try{
+    if(req.body?.confirmRealMoney!==true) return res.status(400).json({error:"Explicit real-money order confirmation is required."});
+    if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
+    const symbol=String(req.body?.symbol||"").toUpperCase();
+    const side=String(req.body?.side||"");
+    const qty=Number(req.body?.qty),price=Number(req.body?.price);
+    const requestId=String(req.body?.requestId||"").replace(/[^a-f0-9]/gi,"").slice(0,32).toLowerCase();
+    if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
+    if(!["Buy","Sell"].includes(side)) return res.status(400).json({error:"Choose Buy or Sell."});
+    if(!Number.isFinite(qty)||qty<=0||qty>100000000||!Number.isFinite(price)||price<=0||price>1000000000) return res.status(400).json({error:"Enter a valid positive quantity and limit price."});
+    if(!requestId||requestId.length!==32) return res.status(400).json({error:"A unique order request ID is required."});
+    const orderLinkId="icha"+requestId;
+    const previous=await liveOrderRow(uid,orderLinkId);
+    if(previous){
+      if(["Submitting","Unknown","PendingReconciliation"].includes(previous.status)){
+        const saved=await loadVaultCredentials(uid,"bybit");
+        const remote=await bybitLive.getOrderByLinkId(saved,previous.symbol,previous.order_link_id);
+        if(remote){
+          await updateLiveOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"mainnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee}});
+          return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,reconciled:true,order:await liveOrderRow(uid,orderLinkId),message:"The previous real order was found and reconciled. No duplicate order was sent."});
+        }
+      }
+      return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This order request was already recorded. No duplicate real-money order was sent."});
+    }
+    const credentials=await loadVaultCredentials(uid,"bybit");
+    const verification=await bybitLive.verify(credentials);
+    const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
+    const instrument=await bybitLive.getInstrument(credentials,symbol);
+    if(instrument.quoteCoin!=="USDT") return res.status(400).json({error:"Only USDT-quoted Spot pairs are enabled for live orders."});
+    if(!bybitLive.isStepAligned(qty,instrument.qtyStep)||!bybitLive.isStepAligned(price,instrument.tickSize)) return res.status(400).json({error:"Quantity or price does not match Bybit's required step size. Check the pair rules and adjust the values."});
+    if(qty<instrument.minOrderQty||qty>instrument.maxOrderQty) return res.status(400).json({error:"Quantity is outside Bybit's minimum or maximum for this pair."});
+    const notional=qty*price;
+    if(notional>bybitLive.MAX_ORDER_NOTIONAL_USDT) return res.status(400).json({error:"Initial live-order safety limit is 25 USDT per order."});
+    if(instrument.minOrderAmt>0&&notional<instrument.minOrderAmt) return res.status(400).json({error:"Order value is below Bybit's minimum order amount for this pair."});
+    const asset=side==="Buy"?"USDT":instrument.baseCoin;
+    const balance=await bybitLive.getBalance(credentials,asset,accountType);
+    const required=side==="Buy"?notional:qty;
+    const allocationCap=balance.available*0.30;
+    if(required>balance.available+1e-10) return res.status(400).json({error:"Insufficient available "+asset+" balance on Bybit. ICHA does not move funds between exchanges."});
+    if(required>allocationCap+1e-10) return res.status(400).json({error:"This order exceeds the 30% maximum allocation of your available "+asset+" balance."});
+    const placeholder="pending_"+orderLinkId;
+    await saveLiveOrderIntent(uid,{user_id:uid,exchange:"bybit",order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,allocationCap,availableBalance:balance.available}});
+    let result;
+    try{
+      result=await bybitLive.placeLimitOrder(credentials,{symbol,side,qty,price,orderLinkId});
+    }catch(error){
+      const knownRejected=Number.isFinite(error.bybitCode);
+      await updateLiveOrder(uid,orderLinkId,{status:knownRejected?"Rejected":"Unknown",response:{environment:"mainnet",error:String(error.message||"Order outcome unknown").slice(0,300),bybitCode:knownRejected?error.bybitCode:null,reconciliationRequired:!knownRejected}});
+      if(!knownRejected) return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"Bybit's response timed out. The real order may or may not have been accepted. Do not submit again; use Reconcile in order history."});
+      throw error;
+    }
+    try{
+      await updateLiveOrder(uid,orderLinkId,{order_id:result.orderId,status:"Submitted",response:{environment:"mainnet",orderId:result.orderId,orderLinkId:result.orderLinkId,notionalUsdt:notional,allocationCap}});
+    }catch(saveError){
+      console.error("Bybit accepted live order; local history reconciliation pending:",saveError.message||saveError);
+      return res.status(202).set("Cache-Control","no-store").json({ok:true,pendingReconciliation:true,orderLinkId,message:"Bybit accepted the real order but the local history update is pending. Do not submit again; reconcile the order."});
+    }
+    const order=await liveOrderRow(uid,orderLinkId);
+    res.set("Cache-Control","no-store").json({ok:true,order,message:"Bybit accepted the real Spot limit order. Acceptance is not a fill; check its status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not submit the real Bybit Spot order."});}
+});
+app.get("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
+  try{res.set("Cache-Control","no-store").json({orders:await liveOrderHistory(req.customer.id)});}
+  catch(error){res.status(503).json({error:error.message||"Could not load live order history."});}
+});
+app.post("/api/customer/live/bybit/orders/:orderLinkId/refresh",customerAuth,async(req,res)=>{
+  try{
+    const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row)return res.status(404).json({error:"Live order not found."});
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const remote=String(row.order_id).startsWith("pending_")
+      ?await bybitLive.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
+      :await bybitLive.getOrder(credentials,row.symbol,row.order_id);
+    if(remote)await updateLiveOrder(req.customer.id,row.order_link_id,{order_id:remote.orderId,status:String(remote.orderStatus||row.status),response:{environment:"mainnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee,updatedTime:remote.updatedTime}});
+    res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(req.customer.id,row.order_link_id),remote,message:remote?"Order status reconciled from Bybit mainnet.":"Bybit has not returned the order yet; try again shortly."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not refresh the live order."});}
+});
+app.post("/api/customer/live/bybit/orders/:orderLinkId/cancel",customerAuth,async(req,res)=>{
+  try{
+    const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row)return res.status(404).json({error:"Live order not found."});
+    if(String(row.order_id).startsWith("pending_"))return res.status(409).json({error:"Reconcile the order submission before requesting cancellation."});
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const result=await bybitLive.cancelOrder(credentials,row.symbol,row.order_id);
+    await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequested:true}});
+    res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancellation request sent to Bybit. Refresh to confirm the final status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not cancel the live order."});}
+});
 
 // Isolated Bybit Testnet path. These endpoints can only reach api-testnet.bybit.com.
 app.post("/api/customer/exchanges/bybit-testnet/connect",customerAuth,async(req,res)=>{
