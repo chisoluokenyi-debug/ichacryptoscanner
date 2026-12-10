@@ -41,7 +41,7 @@
     try {
       const data=await request("/api/customer/exchanges/bybit/connect","POST",{apiKey,secret});
       $("bybit-connect-form").reset();
-      status(data.message+" Account type: "+data.accountType+".",true);
+      status(data.message+" Key mode: "+(data.readOnly?"read-only":data.spotTradeEnabled?"spot trading permission enabled":"no spot-trading permission")+".",true);
     } catch(error){status(error.message||"Could not connect Bybit.");}
     finally{button.disabled=false;button.textContent="Connect and verify Bybit";}
   }
