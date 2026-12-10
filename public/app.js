@@ -167,13 +167,13 @@
       const target=minimumNet(budget);
       const response=await fetch("/api/scan-all?"+new URLSearchParams({budget,fee}),{cache:"no-store",headers:{Accept:"application/json"},signal:controller.signal});
       const data=await response.json(); if(!response.ok)throw new Error(data.error||"Scan failed.");
-      $("online").textContent=(data.exchangesOnline||[]).length+"/4";
+      $("online").textContent=(data.exchangesOnline||[]).length+"/5";
       const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
       const visible=qualified.length?qualified:(data.results||[]).map(r=>r.best).filter(Boolean).sort((a,b)=>Number(b.net)-Number(a.net)).slice(0,10);
       $("count").textContent=qualified.length?qualified.length+" meet $1 target":visible.length+" estimates below $1 target";
       $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
       renderRows(visible,qualified.length===0);
-      const marketCounts={Binance:0,Bybit:0,OKX:0,MEXC:0};
+      const marketCounts={Binance:0,Bybit:0,OKX:0,MEXC:0,Bitget:0};
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
       [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const e=Object.entries(marketCounts)[i];el.querySelector("b").textContent=e[0];el.querySelector("span").textContent=e[1]+" / "+data.scanned+" pairs available";});
@@ -190,7 +190,7 @@
     const budget=$("budget")?.value||"100",fee=$("fee")?.value||"0.10",target=minimumNet(budget);
     const response=await fetch("/api/scan?"+new URLSearchParams({symbol,budget,fee}),{cache:"no-store"});
     const data=await response.json();if(!response.ok)throw new Error(data.error||"Scan failed.");
-    $("online").textContent=(data.markets||[]).length+"/4";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
+    $("online").textContent=(data.markets||[]).length+"/5";$("count").textContent=(data.opportunities||[]).length;$("last").textContent=new Date(data.checkedAt).toLocaleTimeString();
     const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
     const visible=qualified.length?qualified:(data.bestEstimate?[{...data.bestEstimate,symbol}]:[]);
     renderRows(visible,qualified.length===0);
