@@ -1604,9 +1604,9 @@ function allowCustomerExchangeVerification(userId) {
   if(recent.length>=10)return false;
   recent.push(now);customerExchangeVerificationAttempts.set(userId,recent);return true;
 }
-app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res)=>{
+app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res,next)=>{
   const exchange=String(req.params.exchange||"").toLowerCase();
-  if(!["binance","okx","mexc"].includes(exchange))return res.status(400).json({error:"Use the dedicated connection flow for this exchange."});
+  if(!["binance","okx","mexc"].includes(exchange))return next();
   if(!allowCustomerExchangeVerification(req.customer.id))return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
   try {
     if(!vaultConfig())return res.status(503).json({error:"Secure encryption is not configured. Nothing was saved."});
@@ -1621,9 +1621,9 @@ app.post("/api/customer/exchanges/:exchange/connect",customerAuth,async(req,res)
     res.status(error.status||503).json({error:error.status===400?error.message:"Exchange verification is temporarily unavailable. Check the key and try again."});
   }
 });
-app.post("/api/customer/exchanges/:exchange/verify",customerAuth,async(req,res)=>{
+app.post("/api/customer/exchanges/:exchange/verify",customerAuth,async(req,res,next)=>{
   const exchange=String(req.params.exchange||"").toLowerCase();
-  if(!["binance","okx","mexc"].includes(exchange))return res.status(400).json({error:"Use the dedicated verification flow for this exchange."});
+  if(!["binance","okx","mexc"].includes(exchange))return next();
   if(!allowCustomerExchangeVerification(req.customer.id))return res.status(429).json({error:"Too many exchange verification attempts. Wait 15 minutes and try again."});
   try {
     const credentials=await loadVaultCredentials(req.customer.id,exchange);
