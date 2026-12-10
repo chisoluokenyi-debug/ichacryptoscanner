@@ -1,5 +1,6 @@
 const express = require("express");
 const path = require("path");
+const bybitTestnet = require("./lib/bybit-testnet");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -1526,6 +1527,116 @@ app.post("/api/customer/exchanges/bybit/verify",customerAuth,async(req,res)=>{
     const status=error.status||(/No saved Bybit/.test(error.message)?404:503);
     res.status(status).json({error:error.status===400?error.message:error.message||"Could not verify the saved Bybit connection."});
   }
+});
+
+
+
+// Isolated Bybit Testnet path. These endpoints can only reach api-testnet.bybit.com.
+app.post("/api/customer/exchanges/bybit-testnet/connect",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many verification attempts. Wait 15 minutes and try again."});
+  try{
+    if(!vaultConfig()) return res.status(503).json({error:"Secure encryption is not configured. Nothing was saved."});
+    const apiKey=typeof req.body?.apiKey==="string"?req.body.apiKey.trim():"";
+    const secret=typeof req.body?.secret==="string"?req.body.secret.trim():"";
+    if(apiKey.length<8||secret.length<8||apiKey.length>512||secret.length>512) return res.status(400).json({error:"Enter a valid Bybit Testnet API key and secret."});
+    const verification=await bybitTestnet.verify({apiKey,secret});
+    const saved=await vaultRequest("POST",req.customer.id,"bybit_testnet",encryptSecret({apiKey,secret,passphrase:null}),"verified",verification.verifiedAt);
+    if(!saved.ok) return res.status(503).json({error:"Testnet key verified, but secure storage failed. Please retry."});
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit_testnet",status:"verified",...verification,message:"Bybit Testnet API key verified and saved. Only simulated Testnet orders can be sent."});
+  }catch(error){res.status(error.status||503).json({error:error.status===400?error.message:"Bybit Testnet verification is unavailable. Check the key and try again."});}
+});
+
+app.post("/api/customer/exchanges/bybit-testnet/verify",customerAuth,async(req,res)=>{
+  if(!allowBybitVerification(req.customer.id)) return res.status(429).json({error:"Too many verification attempts. Wait 15 minutes and try again."});
+  try{
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const verification=await bybitTestnet.verify(credentials);
+    const saved=await vaultRequest("POST",req.customer.id,"bybit_testnet",encryptSecret(credentials),"verified",verification.verifiedAt);
+    if(!saved.ok) throw new Error("Could not update the verified Testnet connection.");
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit_testnet",status:"verified",...verification,message:"Saved Bybit Testnet key verified."});
+  }catch(error){res.status(error.status||(/No saved/.test(error.message)?404:503)).json({error:error.status===400?error.message:error.message||"Could not verify Testnet key."});}
+});
+
+async function testnetOrderRow(userId,orderLinkId){
+  const q=new URLSearchParams({select:"*",user_id:"eq."+userId,order_link_id:"eq."+orderLinkId,limit:"1"});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not retrieve Testnet order record.");
+  const rows=await r.json();return rows[0]||null;
+}
+async function updateTestnetOrder(userId,orderLinkId,patch){
+  const q=new URLSearchParams({user_id:"eq."+userId,order_link_id:"eq."+orderLinkId});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders?"+q,{method:"PATCH",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=minimal"},body:JSON.stringify({...patch,updated_at:new Date().toISOString()}),signal:AbortSignal.timeout(10000)});
+  if(!r.ok) throw new Error("Could not update Testnet order record.");
+}
+app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;
+  try{
+    if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Order history storage is not configured."});
+    const symbol=String(req.body?.symbol||"").toUpperCase();
+    const side=String(req.body?.side||"");
+    const qty=Number(req.body?.qty),price=Number(req.body?.price);
+    const requestId=String(req.body?.requestId||"").replace(/[^a-f0-9]/gi,"").slice(0,32).toLowerCase();
+    if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
+    if(!["Buy","Sell"].includes(side)) return res.status(400).json({error:"Choose Buy or Sell."});
+    if(!Number.isFinite(qty)||qty<=0||qty>100000000||!Number.isFinite(price)||price<=0||price>1000000000) return res.status(400).json({error:"Enter a valid positive quantity and limit price."});
+    if(qty*price>25) return res.status(400).json({error:"Testnet safety cap is 25 USDT notional per order."});
+    if(!requestId||requestId.length<16) return res.status(400).json({error:"A valid order request ID is required."});
+    const orderLinkId="icha"+requestId;
+    const previous=await testnetOrderRow(uid,orderLinkId);
+    if(previous) return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already submitted; no duplicate order was sent."});
+    const credentials=await loadVaultCredentials(uid,"bybit_testnet");
+    await bybitTestnet.verify(credentials);
+    const placeholder="pending_"+orderLinkId;
+    const insert=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders",{
+      method:"POST",headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,"Content-Type":"application/json",Prefer:"return=representation"},
+      body:JSON.stringify({user_id:uid,exchange:"bybit_testnet",order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"testnet"}}),
+      signal:AbortSignal.timeout(10000)
+    });
+    if(!insert.ok) throw new Error("Could not create the safe order record. No order was sent.");
+    let result;
+    try{
+      result=await bybitTestnet.placeLimitOrder(credentials,{symbol,side,qty,price,orderLinkId});
+    }catch(error){
+      await updateTestnetOrder(uid,orderLinkId,{status:"Rejected",response:{environment:"testnet",error:String(error.message||"Testnet rejected the order.").slice(0,300),bybitCode:error.bybitCode||null}});
+      throw error;
+    }
+    await updateTestnetOrder(uid,orderLinkId,{order_id:result.orderId,status:"Submitted",response:{environment:"testnet",orderId:result.orderId,orderLinkId:result.orderLinkId}});
+    const order=await testnetOrderRow(uid,orderLinkId);
+    res.set("Cache-Control","no-store").json({ok:true,order,message:"Order accepted by Bybit Testnet. Acceptance does not mean it has filled; refresh its status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not submit Testnet order."});}
+});
+
+app.get("/api/customer/testnet/bybit/orders",customerAuth,async(req,res)=>{
+  try{
+    const q=new URLSearchParams({select:"id,order_id,order_link_id,symbol,side,order_type,qty,price,status,response,created_at,updated_at",user_id:"eq."+req.customer.id,order:"created_at.desc",limit:"50"});
+    const r=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders?"+q,{headers:{apikey:SUPABASE_SERVICE_ROLE_KEY,Authorization:"Bearer "+SUPABASE_SERVICE_ROLE_KEY,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
+    if(!r.ok) throw new Error("Could not load Testnet order history.");
+    res.set("Cache-Control","no-store").json({orders:await r.json()});
+  }catch(error){res.status(503).json({error:error.message||"Could not load Testnet order history."});}
+});
+
+app.post("/api/customer/testnet/bybit/orders/:orderLinkId/refresh",customerAuth,async(req,res)=>{
+  try{
+    const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row) return res.status(404).json({error:"Testnet order not found."});
+    if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"Order submission is still being reconciled. Try again shortly."});
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const remote=await bybitTestnet.getOrder(credentials,row.symbol,row.order_id);
+    if(remote) await updateTestnetOrder(req.customer.id,row.order_link_id,{status:String(remote.orderStatus||row.status),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee,updatedTime:remote.updatedTime}});
+    res.set("Cache-Control","no-store").json({ok:true,order:await testnetOrderRow(req.customer.id,row.order_link_id),remote});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not refresh Testnet order."});}
+});
+
+app.post("/api/customer/testnet/bybit/orders/:orderLinkId/cancel",customerAuth,async(req,res)=>{
+  try{
+    const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
+    if(!row) return res.status(404).json({error:"Testnet order not found."});
+    if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"Wait for order submission to finish before cancelling."});
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const result=await bybitTestnet.cancelOrder(credentials,row.symbol,row.order_id);
+    await updateTestnetOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"testnet",orderId:row.order_id,cancelRequested:true}});
+    res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancel request sent to Bybit Testnet. Refresh the order to confirm its final status."});
+  }catch(error){res.status(error.status||503).json({error:error.message||"Could not cancel Testnet order."});}
 });
 
 app.post("/api/customer/exchanges/:exchange",customerAuth,async(req,res)=>{
