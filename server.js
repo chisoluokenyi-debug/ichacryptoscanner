@@ -1560,8 +1560,14 @@ app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
     const credentials=await loadVaultCredentials(req.customer.id,"bybit");
     const verification=await bybitLive.verify(credentials);
     const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
-    const usdt=await bybitLive.getBalance(credentials,"USDT",accountType);
-    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",environment:"mainnet",spotTradingReady:true,accountType:verification.accountType,balances:{USDT:usdt},maxOrderNotionalUsdt:bybitLive.MAX_ORDER_NOTIONAL_USDT,maxAllocationPct:30,note:"Real Bybit Spot account. Displayed balances are live exchange balances; no order has been placed."});
+    const symbol=String(req.query?.symbol||"BTCUSDT").toUpperCase();
+    if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
+    const instrument=await bybitLive.getInstrument(credentials,symbol);
+    const [usdt,base]=await Promise.all([
+      bybitLive.getBalance(credentials,"USDT",accountType),
+      bybitLive.getBalance(credentials,instrument.baseCoin,accountType)
+    ]);
+    res.set("Cache-Control","no-store").json({ok:true,exchange:"bybit",environment:"mainnet",spotTradingReady:true,accountType:verification.accountType,symbol,baseCoin:instrument.baseCoin,balances:{USDT:usdt,[instrument.baseCoin]:base},instrument,maxOrderNotionalUsdt:bybitLive.MAX_ORDER_NOTIONAL_USDT,maxAllocationPct:30,note:"Real Bybit Spot account. Displayed balances are live exchange balances; no order has been placed."});
   }catch(error){res.status(error.status||503).json({error:error.message||"Could not read the Bybit live account."});}
 });
 app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
