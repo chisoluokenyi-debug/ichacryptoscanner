@@ -742,7 +742,8 @@ async function runAutomaticCycle() {
     paperAuto.lastError=outcome.skipped||null;
     if(outcome.stopped){
       paperAuto.enabled=false;
-      if(paperAccount.dailyRisk?.stopped||paperAccount.accountRisk?.stopped)paperAuto.autoStartBlocked=true;
+      if(paperAccount.dailyRisk?.stopped||paperAccount.accountRisk?.stopped||/two consecutive automatic losses|owner review required/i.test(String(outcome.skipped||"")))
+        paperAuto.autoStartBlocked=true;
     }
   }catch(e){paperAuto.lastError=e.message||"Automatic scan failed.";}
   finally{
