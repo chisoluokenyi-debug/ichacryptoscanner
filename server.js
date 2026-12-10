@@ -1303,6 +1303,9 @@ async function customerPaperRunCycle() {
         state.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
         try {
           account=migrateCustomerPaperAccount(account,results);
+          // Reconcile the lifetime execution counter against the durable trade ledger.
+          // This repairs older rows where completed trades were saved but the counter lagged.
+          state.tradesExecutedTotal=Math.max(Number(state.tradesExecutedTotal)||0,Array.isArray(account.trades)?account.trades.length:0);
           const risk=customerPaperRisk(account,results);
           if(risk.stopped){row.scanner_enabled=false;row.scanner_stopped=true;state.lastError=risk.reason;}
           else {
