@@ -1050,7 +1050,7 @@ function customerPaperSnapshot(row) {
       maxConsecutiveLosses:PAPER_MAX_CONSECUTIVE_LOSSES,maxTradeUsdt:Number(((Number(equity??initialCapital)||0)*(PAPER_MAX_AUTO_TRADE_PCT/100)).toFixed(2)),maxTradePct:PAPER_MAX_AUTO_TRADE_PCT,
       minimumNetProfitUsdt:PAPER_MIN_NET_PROFIT_USDT,minimumNetProfitPct:PAPER_MIN_NET_PROFIT_PCT,automaticExecutionMinimumNetProfitUsdt:AUTO_PAPER_MIN_NET_PROFIT_USDT,automaticExecutionMinimumNetProfitPct:AUTO_PAPER_MIN_NET_PROFIT_PCT,maximumSpreadPct:PAPER_CUSTOMER_MAX_SPREAD_PCT,
       slippageReservePerSidePct:PAPER_SLIPPAGE_RESERVE_PCT_PER_SIDE,dailyTradeCountCap:null},
-    note:"Virtual simulation only. All 60 supported pairs are scanned every cycle. Virtual inventory is concentrated in the strongest currently observed pairs so small starting balances can support realistic paper order sizes; unfunded pairs remain scan-only until reallocated. No customer deposits or real exchange orders are used."};
+    note:"Virtual simulation only. All 60 supported pairs are scanned every cycle. Virtual inventory is concentrated in the strongest currently observed pairs so small starting balances can support realistic paper order sizes; unfunded pairs remain scan-only until reallocated. Virtual cash can be redistributed between simulated exchange wallets when fresh books are available; this is not a real transfer of exchange funds. No customer deposits or real exchange orders are used."};
 }
 function initializeCustomerPaperAccount(capital,results) {
   if(!Number.isFinite(capital)||capital<PAPER_MIN_START_CAPITAL_USDT)
@@ -1087,6 +1087,26 @@ function initializeCustomerPaperAccount(capital,results) {
   if(risk.stopped)throw new Error(risk.reason||"Initial portfolio risk baseline failed.");
   return a;
 }
+function rebalanceCustomerPaperCash(account,results) {
+  const availableExchanges=new Set((results||[]).flatMap(r=>(r.markets||[]).map(m=>m.exchange)).filter(name=>EXCHANGE_NAMES.includes(name)));
+  const active=(Array.isArray(account.activeExchanges)?account.activeExchanges:EXCHANGE_NAMES).filter((name,index,array)=>availableExchanges.has(name)&&array.indexOf(name)===index);
+  if(active.length<2)return {rebalanced:false,reason:"Fewer than two exchanges have fresh market data."};
+  const cash=account.cash||{};
+  const allNames=Array.isArray(account.activeExchanges)?account.activeExchanges:EXCHANGE_NAMES;
+  const total=allNames.reduce((sum,name)=>sum+Math.max(0,Number(cash[name])||0),0);
+  if(!Number.isFinite(total)||total<=0)return {rebalanced:false,reason:"No virtual cash is available to redistribute."};
+  let allocated=0;
+  active.forEach((name,index)=>{
+    const amount=index===active.length-1?Math.max(0,total-allocated):Number((total/active.length).toFixed(12));
+    cash[name]=amount;
+    allocated+=amount;
+  });
+  // Keep cash off venues that are currently unavailable; the value remains in
+  // the same paper account and is redistributed only among venues with fresh books.
+  allNames.filter(name=>!active.includes(name)).forEach(name=>{cash[name]=0;});
+  account.cash=cash;
+  return {rebalanced:true,totalCashUsdt:total,exchanges:active};
+}
 function migrateCustomerPaperAccount(account,results) {
   if(account?.portfolioAllocationVersion>=2&&account?.holdings&&Object.keys(account.holdings).length)return account;
   const fee=Number(account?.feePercentPerSide||0.1)/100;
@@ -1118,6 +1138,12 @@ async function customerPaperExecute(account,results,state) {
   const risk=customerPaperRisk(account,results);
   if(risk.stopped)return {stopped:true,skipped:risk.reason};
   if(paperAuto.autoStartBlocked)return {stopped:true,skipped:"Global emergency stop is active; customer paper execution is locked."};
+  const cashRebalance=rebalanceCustomerPaperCash(account,results);
+  if(cashRebalance.rebalanced){
+    state.virtualCashRebalancedAt=new Date().toISOString();
+    state.virtualCashRebalancedUsdt=Number(cashRebalance.totalCashUsdt.toFixed(6));
+    state.virtualCashRebalancedAcross=cashRebalance.exchanges;
+  }
   const trades=account.trades||[];
   const recent=trades.filter(t=>t.automatic).slice(0,PAPER_MAX_CONSECUTIVE_LOSSES);
   if(recent.length===PAPER_MAX_CONSECUTIVE_LOSSES&&recent.every(t=>Number(t.netPnl)<0))
