@@ -88,7 +88,7 @@
     }
     table.appendChild(tbody);wrap.appendChild(table);root.appendChild(wrap);
   }
-  async function loadOrders(){const data=await request("/api/customer/live/"+current()+"/orders");const rows=data.orders||[];if(state.pending&&state.pending.exchange===current()&&rows.some(row=>row.order_link_id==="icha_"+state.pending.requestId&&!String(row.order_id||"").startsWith("pending_"))){state.pending=null;localStorage.removeItem("icha_multi_live_pending_order");}renderOrders(rows);}
+  async function loadOrders(){const data=await request("/api/customer/live/"+current()+"/orders");const rows=data.orders||[];if(state.pending&&state.pending.exchange===current()&&rows.some(row=>row.order_link_id==="icha_"+state.pending.requestId&&(row.status==="Rejected"||!String(row.order_id||"").startsWith("pending_")) )){state.pending=null;localStorage.removeItem("icha_multi_live_pending_order");}renderOrders(rows);}
   function requestId(){
     if(state.pending)return state.pending.requestId;
     const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
