@@ -1440,15 +1440,16 @@ async function vaultRequest(method,userId,exchangeId,encrypted,status="saved",ve
   return fetch(url+"?on_conflict=user_id,exchange_id",{method:"POST",headers:{...headers,Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(body)});
 }
 
-async function loadVaultCredentials(userId,exchangeId) {
+async function loadVaultCredentials(userId,exchangeId,requireVerified=false) {
   const base=(process.env.SUPABASE_URL||"").replace(/\/$/, "");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!base||!key) throw new Error("Secure customer exchange storage is not configured.");
-  const q=new URLSearchParams({select:"encrypted_credentials",user_id:"eq."+userId,exchange_id:"eq."+exchangeId,limit:"1"});
+  const q=new URLSearchParams({select:"encrypted_credentials,connection_status",user_id:"eq."+userId,exchange_id:"eq."+exchangeId,limit:"1"});
   const response=await fetch(base+"/rest/v1/exchange_connections?"+q,{headers:{apikey:key,Authorization:"Bearer "+key,Accept:"application/json"},signal:AbortSignal.timeout(10000)});
   if(!response.ok) throw new Error("Could not retrieve the saved exchange connection.");
   const rows=await response.json();
   if(!Array.isArray(rows)||!rows[0]?.encrypted_credentials) throw new Error("No saved "+String(exchangeId).toUpperCase()+" API connection was found.");
+  if(requireVerified && rows[0].connection_status!=="verified") throw new Error("Verify your "+String(exchangeId).toUpperCase()+" API connection before using live trading.");
   return decryptSecret(rows[0].encrypted_credentials);
 }
 
@@ -1629,7 +1630,7 @@ async function saveLiveOrderIntent(uid,order){
 app.get("/api/customer/live/bybit/account",customerAuth,async(req,res)=>{
   try{
     if(!SUPABASE_URL||!SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Live order history storage is not configured."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const verification=await bybitLive.verify(credentials);
     const symbol=String(req.query?.symbol||"BTCUSDT").toUpperCase();
     if(!PAIRS.includes(symbol)) return res.status(400).json({error:"Choose one of the 60 configured USDT spot pairs."});
@@ -1660,7 +1661,7 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
     const previous=await liveOrderRow(uid,orderLinkId);
     if(previous){
       if(["Submitting","Unknown","PendingReconciliation"].includes(previous.status)){
-        const saved=await loadVaultCredentials(uid,"bybit");
+        const saved=await loadVaultCredentials(uid,"bybit",true);
         const remote=await bybitLive.getOrderByLinkId(saved,previous.symbol,previous.order_link_id);
         if(remote){
           await updateLiveOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"mainnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty,cumExecFee:remote.cumExecFee}});
@@ -1670,7 +1671,7 @@ app.post("/api/customer/live/bybit/orders",customerAuth,async(req,res)=>{
       const pendingReconciliation=["Submitting","Unknown","PendingReconciliation"].includes(previous.status);
       return res.status(pendingReconciliation?202:200).set("Cache-Control","no-store").json({ok:true,duplicate:true,pendingReconciliation,order:previous,message:pendingReconciliation?"The earlier request may have reached Bybit, but its status is not confirmed yet. Do not submit another order; use Reconcile in the order history.":"This order request was already recorded. No duplicate real-money order was sent."});
     }
-    const credentials=await loadVaultCredentials(uid,"bybit");
+    const credentials=await loadVaultCredentials(uid,"bybit",true);
     const verification=await bybitLive.verify(credentials);
     const accountType=verification.accountType==="UNIFIED"?"UNIFIED":"SPOT";
     const instrument=await bybitLive.getInstrument(credentials,symbol);
@@ -1716,7 +1717,7 @@ app.post("/api/customer/live/bybit/orders/:orderLinkId/refresh",customerAuth,asy
   try{
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row)return res.status(404).json({error:"Live order not found."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const remote=String(row.order_id).startsWith("pending_")
       ?await bybitLive.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
       :await bybitLive.getOrder(credentials,row.symbol,row.order_id);
@@ -1729,7 +1730,7 @@ app.post("/api/customer/live/bybit/orders/:orderLinkId/cancel",customerAuth,asyn
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row)return res.status(404).json({error:"Live order not found."});
     if(String(row.order_id).startsWith("pending_"))return res.status(409).json({error:"Reconcile the order submission before requesting cancellation."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit",true);
     const result=await bybitLive.cancelOrder(credentials,row.symbol,row.order_id);
     await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequested:true}});
     res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancellation request sent to Bybit. Refresh to confirm the final status."});
@@ -1798,7 +1799,7 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
     const previous=await testnetOrderRow(uid,orderLinkId);
     if(previous){
       if(String(previous.order_id).startsWith("pending_")){
-        const savedCredentials=await loadVaultCredentials(uid,"bybit_testnet");
+        const savedCredentials=await loadVaultCredentials(uid,"bybit_testnet",true);
         const remote=await bybitTestnet.getOrderByLinkId(savedCredentials,previous.symbol,previous.order_link_id);
         if(remote){
           await updateTestnetOrder(uid,orderLinkId,{order_id:remote.orderId,status:String(remote.orderStatus||"Submitted"),response:{environment:"testnet",orderId:remote.orderId,orderStatus:remote.orderStatus,avgPrice:remote.avgPrice,cumExecQty:remote.cumExecQty}});
@@ -1807,7 +1808,7 @@ app.post("/api/customer/testnet/bybit/order",customerAuth,async(req,res)=>{
       }
       return res.set("Cache-Control","no-store").json({ok:true,duplicate:true,order:previous,message:"This request was already recorded; no duplicate order was sent. If it is still pending, refresh it shortly."});
     }
-    const credentials=await loadVaultCredentials(uid,"bybit_testnet");
+    const credentials=await loadVaultCredentials(uid,"bybit_testnet",true);
     await bybitTestnet.verify(credentials);
     const placeholder="pending_"+orderLinkId;
     const insert=await fetch(SUPABASE_URL+"/rest/v1/customer_testnet_orders",{
@@ -1849,7 +1850,7 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/refresh",customerAuth,
   try{
     const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row) return res.status(404).json({error:"Testnet order not found."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet",true);
     const remote=String(row.order_id).startsWith("pending_")
       ? await bybitTestnet.getOrderByLinkId(credentials,row.symbol,row.order_link_id)
       : await bybitTestnet.getOrder(credentials,row.symbol,row.order_id);
@@ -1863,7 +1864,7 @@ app.post("/api/customer/testnet/bybit/orders/:orderLinkId/cancel",customerAuth,a
     const row=await testnetOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row) return res.status(404).json({error:"Testnet order not found."});
     if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"Wait for order submission to finish before cancelling."});
-    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet");
+    const credentials=await loadVaultCredentials(req.customer.id,"bybit_testnet",true);
     const result=await bybitTestnet.cancelOrder(credentials,row.symbol,row.order_id);
     await updateTestnetOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"testnet",orderId:row.order_id,cancelRequested:true}});
     res.set("Cache-Control","no-store").json({ok:true,result,message:"Cancel request sent to Bybit Testnet. Refresh the order to confirm its final status."});
@@ -1932,7 +1933,7 @@ app.get("/api/customer/live/:exchange/account",customerAuth,async(req,res)=>{
   const exchange=String(req.params.exchange||"").toLowerCase();
   if(!MULTI_LIVE_EXCHANGES.has(exchange)) return res.status(400).json({error:"Unsupported manual Spot exchange."});
   try{
-    const credentials=await loadVaultCredentials(req.customer.id,exchange);
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
     const symbol=multiLiveSymbol(req.query.symbol||"BTCUSDT");
     const account=await multiLive.account(exchange,credentials,symbol);
     res.set("Cache-Control","no-store").json({ok:true,...account});
@@ -1961,7 +1962,7 @@ app.post("/api/customer/live/:exchange/orders",customerAuth,async(req,res)=>{
     if(!pendingResponse.ok) throw new Error("Could not check for unresolved live orders. No new order was sent.");
     const unresolved=await pendingResponse.json();
     if(Array.isArray(unresolved)&&unresolved.length) return res.status(409).json({error:"An earlier order on this exchange has an unresolved submission. Check the exchange app and contact support to reconcile it before placing another order."});
-    const credentials=await loadVaultCredentials(uid,exchange);
+    const credentials=await loadVaultCredentials(uid,exchange,true);
     const placeholder="pending_"+orderLinkId;
     await saveLiveOrderIntent(uid,{user_id:uid,exchange,order_id:placeholder,order_link_id:orderLinkId,symbol,side,order_type:"Limit",qty:String(qty),price:String(price),status:"Submitting",response:{environment:"mainnet",notionalUsdt:notional,maxOrderNotionalUsdt:25,maxAllocationPct:30}});
     let placed;
@@ -1998,7 +1999,7 @@ app.post("/api/customer/live/:exchange/orders/:orderLinkId/refresh",customerAuth
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
     if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"This submission has no confirmed exchange order ID. Check the exchange app before any retry."});
-    const credentials=await loadVaultCredentials(req.customer.id,exchange);
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
     const remote=await multiLive.fetchOrder(exchange,credentials,row.order_id,row.symbol);
     if(remote) await updateLiveOrder(req.customer.id,row.order_link_id,{status:String(remote.status||row.status),response:{environment:"mainnet",orderId:String(remote.id||row.order_id),filled:Number(remote.filled||0),remaining:Number(remote.remaining||0),average:Number(remote.average||0),cost:Number(remote.cost||0),lastCheckedAt:new Date().toISOString()}});
     res.set("Cache-Control","no-store").json({ok:true,order:await liveOrderRow(req.customer.id,row.order_link_id),remote:remote?publicLiveOrder(remote):null,message:remote?"Order status refreshed from the exchange.":"Order is not present in the exchange's open-order response; check exchange order history for its final state."});
@@ -2011,7 +2012,7 @@ app.post("/api/customer/live/:exchange/orders/:orderLinkId/cancel",customerAuth,
     const row=await liveOrderRow(req.customer.id,req.params.orderLinkId);
     if(!row||row.exchange!==exchange) return res.status(404).json({error:"Live exchange order not found."});
     if(String(row.order_id).startsWith("pending_")) return res.status(409).json({error:"The exchange order ID is not confirmed. Check the exchange app before attempting cancellation."});
-    const credentials=await loadVaultCredentials(req.customer.id,exchange);
+    const credentials=await loadVaultCredentials(req.customer.id,exchange,true);
     const result=await multiLive.cancelOrder(exchange,credentials,row.order_id,row.symbol);
     await updateLiveOrder(req.customer.id,row.order_link_id,{status:"CancelRequested",response:{environment:"mainnet",orderId:row.order_id,cancelRequestedAt:new Date().toISOString()}});
     res.set("Cache-Control","no-store").json({ok:true,result:publicLiveOrder(result||{}),message:"Cancellation request sent. Refresh the order to confirm its final status."});
