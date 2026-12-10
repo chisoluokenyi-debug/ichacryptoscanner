@@ -498,8 +498,10 @@ function paperSnapshot() {
   const totalEquity = hasEquity ? Number(lastEquity) : null;
   const initialCapital = Number(paperAccount.initialCapital)||0;
   const totalPnl = totalEquity===null ? null : totalEquity-initialCapital;
-  return {...paperRiskStatus(),initialized:true,mode:"PAPER ONLY",symbol:paperAccount.symbol,
-    exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.coin,
+  return {...paperRiskStatus(),initialized:true,mode:"PAPER ONLY",symbol:paperAccount.portfolioAllocationVersion>=3?"MULTI-COIN":paperAccount.symbol,
+    exchanges:paperAccount.activeExchanges || [],cash:paperAccount.cash,coin:paperAccount.holdings||paperAccount.coin,
+    holdings:paperAccount.holdings||null,activeSymbols:paperAccount.activeSymbols||[],
+    fundedPairCount:Object.keys(paperAccount.holdings||{}).length,
     initialCapital:paperAccount.initialCapital,realizedPnl,realizedProfit,realizedLoss,
     closedTradesCount:trades.length,totalEquity,totalPnl,
     unrealizedPnl:totalPnl===null?null:totalPnl-realizedPnl,
@@ -569,6 +571,7 @@ app.post("/api/paper/reset",requirePaperAdmin,async(req,res)=>{
 app.post("/api/paper/trade", requirePaperAdmin, async (req,res) => {
   try {
     if(!paperAccount)return res.status(409).json({error:"Start a new paper test first."});
+    if(paperAccount.portfolioAllocationVersion>=3)return res.status(409).json({error:"This account now uses multi-coin automatic paper execution. Use the automatic scanner instead of the legacy single-coin manual paper order."});
     if(!paperLedgerReady)return res.status(503).json({error:"Paper trade locked: durable Supabase ledger is not ready.",ledger:paperLedgerStatus()});
     const budget=Number(req.body?.budget),fee=Number(req.body?.feePercentPerSide ?? paperAccount.feePercentPerSide);
     if(!Number.isFinite(budget)||budget<1||budget>25)return res.status(400).json({error:"Paper trade size must be between 1 and 25 USDT."});
