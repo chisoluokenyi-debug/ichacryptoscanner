@@ -31,5 +31,13 @@ The first version does not require a database. It fetches public market data on 
 ## Supported symbols
 Enter a USDT spot pair such as `BTCUSDT`, `ETHUSDT`, or `SOLUSDT`.
 
+## Customer exchange connections
+- Customers connect their own Bybit account from the signed-in dashboard.
+- The server verifies Bybit API-key metadata using the authenticated V5 API endpoint; it does not place orders or transfer funds.
+- API key and secret are encrypted server-side with AES-256-GCM before storage in Supabase. The encryption key must be a 32-byte hexadecimal `EXCHANGE_ENCRYPTION_KEY` Render secret.
+- Use a dedicated system-generated HMAC API key. Keep withdrawal and all transfer permissions disabled. Enable only the minimum trading permission needed later.
+- Exchange credentials are scoped to the authenticated customer. Never return decrypted credentials to the browser or log them.
+- This connection feature is not live trading. Real order execution remains unimplemented and must be separately designed, tested, and explicitly enabled.
+
 ## Database
 A separate Render Postgres instance was provisioned for this project, but this MVP does not yet write to it. Do not put database credentials in source control. Add the Render `DATABASE_URL` as a secret environment variable only when persistent scan history or user accounts are implemented.
