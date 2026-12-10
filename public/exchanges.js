@@ -50,7 +50,7 @@
     button.disabled=true;
     try {
       const data=await request("/api/customer/exchanges/bybit/verify","POST",{});
-      status(data.message+" Account type: "+data.accountType+".",true);
+      status(data.message+" Key: …"+data.apiKeyLast4+" · "+(data.readOnly?"read-only":data.spotTradeEnabled?"SpotTrade enabled":"SpotTrade not enabled")+".",true);
     } catch(error){status(error.message||"Could not verify saved Bybit connection.");}
     finally{button.disabled=false;}
   }
