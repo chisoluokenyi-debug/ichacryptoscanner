@@ -1089,6 +1089,7 @@ function customerPaperSnapshot(row) {
     unrealizedPnl:totalPnl===null?null:totalPnl-netRealizedPnl,dailyMarkToMarketPnl,
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
     markToMarketUpdatedAt:a.markToMarketUpdatedAt||a.dailyRisk?.updatedAt||null,
+    markToMarketFresh:a.markToMarketFresh!==false,
     executionDiagnostics:row?.scanner_state?.executionDiagnostics||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
@@ -1411,6 +1412,15 @@ app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
         message:"Choose a virtual starting balance of at least $50 USDT to create your private paper account.",
         minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,note:"No deposits or real exchange orders."});
     }
+    // Reuse a recent durable valuation so the 15-second dashboard refresh does
+    // not repeatedly fan out market requests across every funded coin.
+    const priorMarkAt=Date.parse(row.account?.markToMarketUpdatedAt||row.account?.dailyRisk?.updatedAt||"");
+    if(Number.isFinite(priorMarkAt)&&Date.now()-priorMarkAt>=0&&Date.now()-priorMarkAt<60000){
+      const snapshot=customerPaperSnapshot(row);
+      snapshot.markToMarketFresh=true;
+      snapshot.markToMarketStatus="Using a recent exchange valuation.";
+      return res.set("Cache-Control","no-store").json(snapshot);
+    }
     // Never race a live scanner cycle while refreshing marks. In that case return
     // the last durable snapshot and label it as such instead of inventing fresh P&L.
     if(customerPaperLocks.has(uid)){
@@ -1429,8 +1439,10 @@ app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
         const result=await getPaperMarkets(symbol);
         return {symbol,markets:result.markets||[],errors:result.errors||[]};
       });
+      const markFresh=marks.every(item=>Array.isArray(item.markets)&&item.markets.length>0);
       const risk=customerPaperRisk(account,marks);
       account.markToMarketUpdatedAt=new Date().toISOString();
+      account.markToMarketFresh=markFresh;
       row.account=account;
       if(risk.stopped){
         row.scanner_enabled=false;row.scanner_stopped=true;
@@ -1438,8 +1450,8 @@ app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
       }
       row=await customerPaperSave(uid,row);
       const snapshot=customerPaperSnapshot(row);
-      snapshot.markToMarketFresh=true;
-      snapshot.markToMarketStatus="Valued using the latest available exchange bids.";
+      snapshot.markToMarketFresh=markFresh;
+      snapshot.markToMarketStatus=markFresh?"Valued using fresh exchange bids.":"Some holdings used a conservative proxy or recent cached mark.";
       return res.set("Cache-Control","no-store").json(snapshot);
     }catch(markError){
       const snapshot=customerPaperSnapshot(row);
