@@ -219,10 +219,40 @@
     setStatus(data.notice+ (qualified.length?" "+qualified.length+" opportunity/opportunities meet the $1 target.":" No opportunity meets the $1 target. Showing the best estimate for diagnosis only; it is NOT a trade signal.")+" "+(data.errors||[]).join("; "));
   }
   window.addEventListener("icha:session-ready",()=>{customerPnlState();});
+  function initDashboardViews(){
+    const dashboard=$("customer-dashboard");
+    const menu=dashboard?.querySelector(".customer-dashboard-menu nav");
+    const pages=[...document.querySelectorAll("main>[data-dashboard-page]")];
+    if(!menu||!pages.length)return;
+    const links=[...menu.querySelectorAll('a[href^="#"]')];
+    function selectView(hash,scroll){
+      const id=(hash||"").replace(/^#/,"");
+      const target=id?$(id):$("scanner-workspace");
+      const page=target?.closest("[data-dashboard-page]")||$("scanner-workspace");
+      if(!page)return;
+      pages.forEach(item=>{item.hidden=item!==page;});
+      links.forEach(link=>{
+        if(link.hash==="#"+id)link.setAttribute("aria-current","page");
+        else link.removeAttribute("aria-current");
+      });
+      if(scroll&&target)target.scrollIntoView({behavior:"smooth",block:"start"});
+    }
+    links.forEach(link=>link.addEventListener("click",event=>{
+      const id=link.hash.slice(1),target=$(id);
+      if(!target)return;
+      event.preventDefault();
+      history.replaceState(null,"","#"+id);
+      selectView("#"+id,true);
+      dashboard.querySelector("details")?.removeAttribute("open");
+    }));
+    window.addEventListener("hashchange",()=>selectView(location.hash,false));
+    selectView(location.hash||"#scanner-workspace",false);
+  }
   function init(){
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
+    initDashboardViews();
     renderManualScanHistory();
     const clearHistory=$("clear-manual-scan-history");if(clearHistory)clearHistory.addEventListener("click",()=>{localStorage.removeItem("icha_manual_scan_history");renderManualScanHistory();});
     customerPnlState();
