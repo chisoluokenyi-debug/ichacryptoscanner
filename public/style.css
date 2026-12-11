@@ -13,3 +13,36 @@
 #risk-notice[hidden]{display:none!important}
 
 .customer-dashboard-menu nav a{display:flex;align-items:center;justify-content:center;min-height:42px;padding:10px 12px;border:1px solid #314765;border-radius:9px;background:#0a1424;color:#dceaff;text-decoration:none;font-size:12px;font-weight:700;text-align:center}.customer-dashboard-menu nav a:hover{border-color:#49d6c5;color:#65e1d0}.customer-dashboard-menu nav a.secondary{background:#243650;color:#eaf1ff;border-color:#3b506d}
+
+
+/* Dashboard polish and one-view-at-a-time navigation */
+body.customer-signed-in main>[data-dashboard-page][hidden]{display:none!important}
+body.customer-signed-in main>[data-dashboard-page]:not([hidden]){display:block}
+.customer-dashboard-menu{background:linear-gradient(145deg,#111f34,#0b1525);box-shadow:0 12px 34px #0003}
+.customer-dashboard-menu summary{list-style:none;display:flex;align-items:center;gap:10px}
+.customer-dashboard-menu summary::-webkit-details-marker{display:none}
+.customer-dashboard-menu summary:after{content:"＋";margin-left:auto;color:#61dcca;font-size:20px}
+.customer-dashboard-menu[open] summary:after{content:"−"}
+.customer-dashboard-menu nav a{transition:background .18s ease,border-color .18s ease,transform .18s ease}
+.customer-dashboard-menu nav a:active{transform:scale(.98)}
+.customer-dashboard-menu nav a[aria-current="page"]{background:linear-gradient(110deg,#22c9b8,#4279f6);color:#061322;border-color:transparent;box-shadow:0 5px 18px #22c9b833}
+body.customer-signed-in main{padding-top:22px}
+body.customer-signed-in main>[data-dashboard-page]:not([hidden]){animation:dashboard-enter .22s ease-out}
+@keyframes dashboard-enter{from{opacity:.55;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+.panel{box-shadow:0 8px 26px #0002}
+.section-head{gap:12px}
+.section-head h3{letter-spacing:-.25px}
+.daily-card{min-height:84px;display:flex;flex-direction:column;justify-content:space-between}
+.daily-card strong{overflow-wrap:anywhere}
+button,.button{transition:filter .18s ease,transform .18s ease,box-shadow .18s ease}
+button:hover,.button:hover{filter:brightness(1.08);box-shadow:0 5px 18px #22c9b822}
+button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid #61dcca;outline-offset:3px}
+table tbody tr:hover{background:#14243a}
+@media(max-width:600px){
+  header{height:auto;min-height:72px;padding:12px 16px}
+  main{padding:20px 14px}
+  .panel{padding:16px;border-radius:14px}
+  .customer-dashboard-menu nav{grid-template-columns:1fr!important}
+  .customer-dashboard-menu nav a{justify-content:flex-start;padding:12px 14px}
+  .daily-card{min-height:78px}
+}
