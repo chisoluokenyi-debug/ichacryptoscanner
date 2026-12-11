@@ -57,17 +57,38 @@
     finally{button.dataset.busy="0";button.disabled=false;button.textContent=original;}
   }
   function renderCustomerTrades(trades){
-    const box=$("customer-paper-history");if(!box)return;
-    clearNode(box);const heading=document.createElement("h4");heading.textContent="Your trade history";box.appendChild(heading);
-    if(!trades?.length){const p=document.createElement("p");p.className="notice";p.textContent="No personal paper trades yet. A scan does not guarantee a trade.";box.appendChild(p);return;}
-    const table=document.createElement("div");table.className="table-wrap";const t=document.createElement("table");
-    const thead=document.createElement("thead"),hr=document.createElement("tr");
-    ["DATE","COIN","BUY","SELL","NOTIONAL","NET P&L"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});thead.appendChild(hr);t.appendChild(thead);
-    const tbody=document.createElement("tbody");
-    trades.slice(0,100).forEach(tr=>{const row=document.createElement("tr");[
-      new Date(tr.at).toLocaleString(),String(tr.symbol||"BTCUSDT"),String(tr.buy||"—"),String(tr.sell||"—"),money(tr.notionalUsdt),money(tr.netPnl)
-    ].forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===5)td.className=Number(tr.netPnl)>0?"positive":"negative";row.appendChild(td);});tbody.appendChild(row);});
-    t.appendChild(tbody);table.appendChild(t);box.appendChild(table);
+    const targets=[$("customer-paper-history"),$("paper-history")].filter(Boolean);
+    if(!targets.length)return;
+    const rows=(Array.isArray(trades)?trades:[]).slice().sort((x,y)=>Date.parse(y.at||0)-Date.parse(x.at||0));
+    targets.forEach(box=>{
+      clearNode(box);
+      const heading=document.createElement("h4");heading.textContent="Your completed paper trades";box.appendChild(heading);
+      const intro=document.createElement("p");intro.className="sub";
+      intro.textContent=rows.length+" completed simulated trade(s). Each row shows net result after trading fees and the slippage reserve. These are virtual trades, not exchange orders.";
+      box.appendChild(intro);
+      if(!rows.length){const p=document.createElement("p");p.className="notice";p.textContent="No completed personal paper trades yet. Scan cycles and estimated opportunities are not completed trades.";box.appendChild(p);return;}
+      const wrap=document.createElement("div");wrap.className="table-wrap";
+      const table=document.createElement("table"),thead=document.createElement("thead"),hr=document.createElement("tr");
+      ["DATE / TIME (WAT)","PAIR","BUY EXCHANGE","SELL EXCHANGE","QUANTITY","BUY AVG","SELL AVG","FEES","SLIPPAGE RESERVE","NET P&L"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});
+      thead.appendChild(hr);table.appendChild(thead);
+      const tbody=document.createElement("tbody");
+      rows.slice(0,200).forEach(tr=>{
+        const fee=(Number(tr.buyFee)||0)+(Number(tr.sellFee)||0);
+        const qty=Number(tr.quantity)||0;
+        const cells=[
+          tr.at?new Date(tr.at).toLocaleString("en-NG",{timeZone:"Africa/Lagos"}):"—",
+          String(tr.symbol||"—"),String(tr.buy||"—"),String(tr.sell||"—"),
+          qty?qty.toLocaleString("en-US",{maximumFractionDigits:8}):"—",
+          Number(tr.buyAverage)>0?price(tr.buyAverage):"—",
+          Number(tr.sellAverage)>0?price(tr.sellAverage):"—",
+          money(fee),money(tr.slippageReserveUsdt),money(tr.netPnl)
+        ];
+        const row=document.createElement("tr");
+        cells.forEach((value,index)=>{const td=document.createElement("td");td.textContent=value;if(index===9)td.className=Number(tr.netPnl)>0?"positive":Number(tr.netPnl)<0?"negative":"";row.appendChild(td);});
+        tbody.appendChild(row);
+      });
+      table.appendChild(tbody);wrap.appendChild(table);box.appendChild(wrap);
+    });
   }
   function renderDailyEarnings(trades){
     const box=$("daily-earnings-history");if(!box)return;
@@ -115,7 +136,7 @@
       const dailyProfit=todays.reduce((n,t)=>n+Math.max(0,Number(t.netPnl)||0),0);
       const dailyLoss=todays.reduce((n,t)=>n+Math.max(0,-(Number(t.netPnl)||0)),0);
       const dailyFees=todays.reduce((n,t)=>n+Number(t.buyFee||0)+Number(t.sellFee||0),0);
-      const dailyPnl=Number.isFinite(Number(d.dailyMarkToMarketPnl))?Number(d.dailyMarkToMarketPnl):null;
+      const dailyPnl=d.dailyMarkToMarketPnl!==null&&d.dailyMarkToMarketPnl!==undefined&&Number.isFinite(Number(d.dailyMarkToMarketPnl))?Number(d.dailyMarkToMarketPnl):null;
       const dailyVals=[money(dailyProfit),money(dailyLoss),money(dailyProfit-dailyLoss),dailyPnl===null?"Waiting for fresh quotes":money(dailyPnl),String(todays.length),money(dailyFees)];
       const dailyLabels=["REALIZED PROFIT TODAY","REALIZED LOSS TODAY","NET REALIZED P&L TODAY","LIVE DAILY MARK-TO-MARKET","CLOSED TRADES TODAY","TRADING FEES TODAY"];
       const totalsVals=[money(d.realizedProfit),money(d.realizedLoss),money(d.realizedPnl),d.totalEquity==null?"Waiting for fresh quotes":money(d.totalEquity),d.totalPnl==null?"Waiting for fresh quotes":money(d.totalPnl),d.unrealizedPnl==null?"Waiting for fresh quotes":money(d.unrealizedPnl)];
@@ -124,7 +145,7 @@
         const grid=$(id);if(!grid)continue;grid.innerHTML=values.map(()=>'<div class="daily-card"><small></small><strong></strong></div>').join("");
         [...grid.children].forEach((el,i)=>{el.querySelector("small").textContent=labels[i];el.querySelector("strong").textContent=values[i];const v=Number(String(values[i]).replace(/[^0-9.-]/g,""));if([2,3,4].includes(i)&&Number.isFinite(v))el.querySelector("strong").className=v>0?"positive":v<0?"negative":"";});
       }
-      const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · "+trades.length+" completed trade(s) · "+(Number(d.scannerState?.scans)||0)+" scan cycle(s) completed · "+(Number(d.scannerState?.scannedPairs)||0)+" pairs in last cycle · "+(Number(d.scannerState?.tradesExecutedLastCycle)||0)+" trade(s) in last cycle · Updated "+new Date().toLocaleTimeString()+" · Realized P&L changes only when a simulated trade completes; live mark-to-market is shown separately.";
+      const status=$("paper-pnl-status");if(status)status.textContent="Your private paper account · "+trades.length+" completed trade(s) · "+(Number(d.scannerState?.scans)||0)+" scan cycle(s) completed · "+(Number(d.scannerState?.scannedPairs)||0)+" pairs in last cycle · "+(Number(d.scannerState?.tradesExecutedLastCycle)||0)+" trade(s) in last cycle · "+(d.markToMarketFresh?"Live valuation updated "+(d.markToMarketUpdatedAt?new Date(d.markToMarketUpdatedAt).toLocaleTimeString():"just now"):"Showing last saved valuation")+". Realized P&L changes only when a simulated trade completes.";
       const state=$("customer-paper-state");
       if(state){
         const diag=d.scannerState?.executionDiagnostics;
