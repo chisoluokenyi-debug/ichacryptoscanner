@@ -1,6 +1,8 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
+  // Support Android WebViews without Element.replaceChildren().
+  const clearNode = node => { while(node && node.firstChild) node.removeChild(node.firstChild); };
   const token = () => localStorage.getItem("icha_customer_access_token") || "";
   async function request(path, method="GET", body) {
     if (!token()) throw new Error("Sign in to use real-money trading.");
@@ -35,7 +37,7 @@
     }
   }
   function renderOrders(orders){
-    const root=$("bybit-live-orders");root.replaceChildren();
+    const root=$("bybit-live-orders");clearNode(root);
     if(!Array.isArray(orders)||!orders.length){const p=document.createElement("p");p.className="muted";p.textContent="No live orders recorded.";root.appendChild(p);return;}
     const wrap=document.createElement("div");wrap.className="table-wrap";
     const table=document.createElement("table"),head=document.createElement("thead"),hr=document.createElement("tr");
