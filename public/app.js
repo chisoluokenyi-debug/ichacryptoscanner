@@ -232,6 +232,7 @@
       const page=target?.closest("[data-dashboard-page]")||$("scanner-workspace");
       if(!page)return;
       pages.forEach(item=>{item.hidden=item!==page;});
+      if(target===page)page.querySelectorAll("[hidden]").forEach(item=>{item.hidden=false;});
       [...page.children].forEach(child=>{
         if(target===page){child.hidden=false;return;}
         let selected=target;
