@@ -1417,8 +1417,8 @@ app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
     const priorMarkAt=Date.parse(row.account?.markToMarketUpdatedAt||row.account?.dailyRisk?.updatedAt||"");
     if(Number.isFinite(priorMarkAt)&&Date.now()-priorMarkAt>=0&&Date.now()-priorMarkAt<60000){
       const snapshot=customerPaperSnapshot(row);
-      snapshot.markToMarketFresh=true;
-      snapshot.markToMarketStatus="Using a recent exchange valuation.";
+      snapshot.markToMarketFresh=row.account?.markToMarketFresh!==false;
+      snapshot.markToMarketStatus=snapshot.markToMarketFresh?"Using a recent exchange valuation.":"Recent valuation includes cached or proxy marks.";
       return res.set("Cache-Control","no-store").json(snapshot);
     }
     // Never race a live scanner cycle while refreshing marks. In that case return
