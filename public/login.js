@@ -6,7 +6,10 @@
   const register=$("email-register-panel"),login=$("email-login-panel");
   function showSignedIn(email){
     document.body.classList.add("customer-signed-in");
-    const selectedId=(location.hash||"#scanner-workspace").slice(1);\n    const selectedTarget=document.getElementById(selectedId)||document.getElementById("scanner-workspace");\n    const selectedPage=selectedTarget?.closest("[data-dashboard-page]")||document.getElementById("scanner-workspace");\n    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page!==selectedPage;});
+    const selectedId=(location.hash||"#scanner-workspace").slice(1);
+    const selectedTarget=document.getElementById(selectedId)||document.getElementById("scanner-workspace");
+    const selectedPage=selectedTarget?.closest("[data-dashboard-page]")||document.getElementById("scanner-workspace");
+    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page!==selectedPage;});
     const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
     if(emailLabel)emailLabel.textContent=email||"Signed in";
     if(register)register.hidden=true;
