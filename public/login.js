@@ -6,14 +6,14 @@
   const register=$("email-register-panel"),login=$("email-login-panel");
   function showSignedIn(email){
     document.body.classList.add("customer-signed-in");
-    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page.id!=="paper-total-summary-page";});
+    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page.id!=="scanner-workspace";});
     const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
     if(emailLabel)emailLabel.textContent=email||"Signed in";
     if(register)register.hidden=true;
     if(login)login.hidden=true;
     if(dashboard)dashboard.hidden=false;
     const state=$("customer-dashboard-status");
-    if(state)state.textContent="Your account is signed in. Choose an item from the dashboard menu.";
+    if(state)state.textContent="Signed in. Your scanner, scan history, paper scanner and paper results are together below. Use the menu for exchange account settings.";
   }
   function showSignedOut(message){
     document.body.classList.remove("customer-signed-in");
