@@ -1,6 +1,8 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
+  // Support Android WebViews without Element.replaceChildren().
+  const clearNode = node => { while(node && node.firstChild) node.removeChild(node.firstChild); };
   const token = () => localStorage.getItem("icha_customer_access_token") || "";
   async function request(path, method="GET", body) {
     const accessToken=token();
@@ -24,7 +26,7 @@
   }
   function renderOrders(orders) {
     const root=$("bybit-testnet-orders");if(!root)return;
-    root.replaceChildren();
+    clearNode(root);
     if(!Array.isArray(orders)||!orders.length){const p=document.createElement("p");p.className="muted";p.textContent="No Testnet orders have been recorded yet.";root.appendChild(p);return;}
     const wrap=document.createElement("div");wrap.className="table-wrap";
     const table=document.createElement("table");
