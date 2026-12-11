@@ -233,6 +233,7 @@
       if(!page)return;
       pages.forEach(item=>{item.hidden=item!==page;});
       [...page.children].forEach(child=>{
+        if(target===page){child.hidden=false;return;}
         let selected=target;
         while(selected&&selected.parentElement!==page)selected=selected.parentElement;
         child.hidden=child!==selected;
