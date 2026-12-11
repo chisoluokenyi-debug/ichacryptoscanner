@@ -6,7 +6,7 @@
   const register=$("email-register-panel"),login=$("email-login-panel");
   function showSignedIn(email){
     document.body.classList.add("customer-signed-in");
-    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page.id!=="scanner-workspace";});
+    const selectedId=(location.hash||"#scanner-workspace").slice(1);\n    const selectedTarget=document.getElementById(selectedId)||document.getElementById("scanner-workspace");\n    const selectedPage=selectedTarget?.closest("[data-dashboard-page]")||document.getElementById("scanner-workspace");\n    document.querySelectorAll("[data-dashboard-page]").forEach(page=>{page.hidden=page!==selectedPage;});
     const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
     if(emailLabel)emailLabel.textContent=email||"Signed in";
     if(register)register.hidden=true;
@@ -68,14 +68,6 @@
     finally{button.disabled=false;button.textContent="Login";}
   });
   $("customer-logout")?.addEventListener("click",()=>showSignedOut("You have been logged out."));
-  document.querySelectorAll(".customer-dashboard-menu nav a[href^=\"#\"]").forEach(link=>link.addEventListener("click",()=>{
-    const id=link.getAttribute("href").slice(1);
-    const target=document.getElementById(id);
-    const page=target?.closest("[data-dashboard-page]");
-    if(page){document.querySelectorAll("[data-dashboard-page]").forEach(item=>{item.hidden=item!==page;});}
-    const menu=document.querySelector(".customer-dashboard-menu");if(menu)menu.open=false;
-    if(target)setTimeout(()=>target.scrollIntoView({behavior:"smooth",block:"start"}),0);
-  }));
   window.addEventListener("icha:session-ready",event=>{const email=event.detail?.email;if(email)showSignedIn(email);else verifySavedSession();});
   verifySavedSession();
 })();
