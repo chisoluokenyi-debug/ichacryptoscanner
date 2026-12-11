@@ -141,6 +141,22 @@
       renderDailyEarnings(trades);
     }catch(error){const status=$("paper-pnl-status");if(status)status.textContent=error.message||"Personal paper P&L temporarily unavailable.";}
   }
+  function readManualScanHistory(){try{return JSON.parse(localStorage.getItem("icha_manual_scan_history")||"[]").slice(0,20);}catch(_){return [];}}
+  function renderManualScanHistory(){
+    const box=$("manual-scan-history-list");if(!box)return;
+    const history=readManualScanHistory();box.replaceChildren();
+    if(!history.length){const p=document.createElement("p");p.className="notice";p.textContent="No manual scans recorded yet. Run a scan above to start your history.";box.appendChild(p);return;}
+    const table=document.createElement("table"),head=document.createElement("thead"),hr=document.createElement("tr");
+    ["DATE / TIME","SCAN TYPE","PAIRS CHECKED","EXCHANGES ONLINE","$1+ ESTIMATES","BEST EST. NET","RESULT"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});
+    head.appendChild(hr);table.appendChild(head);const body=document.createElement("tbody");
+    history.forEach(item=>{const row=document.createElement("tr");const vals=[new Date(item.at).toLocaleString(),item.mode==="single"?"Single coin":"All configured pairs",String(item.pairs),String(item.online)+"/5",String(item.qualifying),money(item.bestNet),item.result];vals.forEach((v,i)=>{const td=document.createElement("td");td.textContent=v;if(i===5)td.className=Number(item.bestNet)>0?"positive":"negative";row.appendChild(td);});body.appendChild(row);});
+    table.appendChild(body);box.appendChild(table);
+  }
+  function saveManualScanHistory(mode,data,qualified,visible){
+    const bestNet=(visible||[]).reduce((best,item)=>Math.max(best,Number(item.net)||0),-Infinity);
+    const entry={at:data.checkedAt||new Date().toISOString(),mode,pairs:mode==="single"?1:Number(data.scanned)||60,online:Number((data.exchangesOnline||data.markets||[]).length)||0,qualifying:(qualified||[]).length,bestNet:Number.isFinite(bestNet)?bestNet:0,result:(qualified||[]).length?((qualified||[]).length+" meet the $1 target"):"No $1+ estimate"};
+    try{const history=readManualScanHistory();history.unshift(entry);localStorage.setItem("icha_manual_scan_history",JSON.stringify(history.slice(0,20)));renderManualScanHistory();}catch(_){setStatus("Scan completed, but this browser could not save its history.");}
+  }
   function setStatus(message) { const el=$("notice"); if(el) el.textContent=message; }
   function showError(message) {
     const rows=$("rows"); if(rows) rows.innerHTML='<tr><td colspan="7" class="empty"></td></tr>';
@@ -173,6 +189,7 @@
       $("count").textContent=qualified.length?qualified.length+" meet $1 target":visible.length+" estimates below $1 target";
       $("last").textContent=new Date(data.checkedAt||Date.now()).toLocaleTimeString();
       renderRows(visible,qualified.length===0);
+      saveManualScanHistory("all",data,qualified,visible);
       const marketCounts={Binance:0,Bybit:0,OKX:0,MEXC:0,Bitget:0};
       (data.results||[]).forEach(r=>(r.exchangesOnline||[]).forEach(x=>marketCounts[x]++));
       $("markets").innerHTML=Object.entries(marketCounts).map(([name,count])=>'<div class="market"><b></b><span></span></div>').join("");
@@ -194,6 +211,7 @@
     const qualified=(data.opportunities||[]).filter(o=>qualifies(o,budget));
     const visible=qualified.length?qualified:(data.bestEstimate?[{...data.bestEstimate,symbol}]:[]);
     renderRows(visible,qualified.length===0);
+    saveManualScanHistory("single",{...data,scanned:1},qualified,visible);
     $("markets").innerHTML=(data.markets||[]).map(()=>'<div class="market"><b></b><span></span></div>').join("");
     [...$("markets").querySelectorAll(".market")].forEach((el,i)=>{const m=data.markets[i];el.querySelector("b").textContent=m.exchange;el.querySelector("span").textContent="Bid "+price(m.bid)+" · Ask "+price(m.ask);});
     setStatus(data.notice+ (qualified.length?" "+qualified.length+" opportunity/opportunities meet the $1 target.":" No opportunity meets the $1 target. Showing the best estimate for diagnosis only; it is NOT a trade signal.")+" "+(data.errors||[]).join("; "));
@@ -203,6 +221,8 @@
     const btn=$("scan");if(btn)btn.addEventListener("click",e=>{e.preventDefault();scanAll();});
     const single=$("scan-one");if(single)single.addEventListener("click",e=>{e.preventDefault();scanSingle().catch(err=>showError(err.message));});
     const form=$("symbol");if(form)form.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();scanSingle().catch(err=>showError(err.message));}});
+    renderManualScanHistory();
+    const clearHistory=$("clear-manual-scan-history");if(clearHistory)clearHistory.addEventListener("click",()=>{localStorage.removeItem("icha_manual_scan_history");renderManualScanHistory();});
     customerPnlState();
     setInterval(()=>{if(customerToken())customerPnlState();},15000);
     setStatus("Scanner ready. Market estimates are read-only; customer paper accounts run separately in simulation only.");
