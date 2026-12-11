@@ -226,13 +226,20 @@
     if(!menu||!pages.length)return;
     const links=[...menu.querySelectorAll('a[href^="#"]')];
     function selectView(hash,scroll){
-      const id=(hash||"").replace(/^#/,"");
-      const target=id?$(id):$("scanner-workspace");
+      let id=(hash||"").replace(/^#/,"");
+      if(!id||id==="scanner-workspace")id="manual-scan-workspace";
+      const target=$(id)||$("manual-scan-workspace");
       const page=target?.closest("[data-dashboard-page]")||$("scanner-workspace");
       if(!page)return;
       pages.forEach(item=>{item.hidden=item!==page;});
+      [...page.children].forEach(child=>{
+        let selected=target;
+        while(selected&&selected.parentElement!==page)selected=selected.parentElement;
+        child.hidden=child!==selected;
+      });
       links.forEach(link=>{
-        if(link.hash==="#"+id)link.setAttribute("aria-current","page");
+        const active=link.hash==="#"+id || (id==="manual-scan-workspace"&&link.hash==="#scanner-workspace");
+        if(active)link.setAttribute("aria-current","page");
         else link.removeAttribute("aria-current");
       });
       if(scroll&&target)target.scrollIntoView({behavior:"smooth",block:"start"});
