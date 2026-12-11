@@ -719,12 +719,14 @@ async function executeAutoPaperBTC(markets) {
 async function runAutomaticCycle() {
   if(!paperAuto.enabled||paperAuto.running||paperExecutionBusy)return;
   paperAuto.running=true;paperExecutionBusy=true;
-  paperAuto.lastScanAt=new Date().toISOString();paperAuto.scans++;
   let rollbackAccount=null;
   const previousLastTrade=paperAuto.lastTrade;
   try {
     if(!paperAccount){paperAuto.enabled=false;paperAuto.lastError="Paper account is not initialized.";return;}
     const results=await pool(PAIRS,4,s=>scanSymbol(s,5,(paperAccount?.feePercentPerSide??0.1)/100));
+    // Count a cycle only after all configured pairs have finished scanning.
+    paperAuto.scans++;
+    paperAuto.lastScanAt=new Date().toISOString();
     paperAuto.scannedPairs=results.length;
     paperAuto.scanErrors=results.reduce((n,r)=>n+(r.errors||[]).length,0);
     paperAuto.opportunities=results.filter(r=>r.best).map(r=>r.best).sort((a,b)=>b.net-a.net).slice(0,10);
