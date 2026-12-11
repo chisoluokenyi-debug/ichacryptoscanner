@@ -1,6 +1,8 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
+  // Support older Android browsers/WebViews that do not implement Element.replaceChildren().
+  const clearNode = node => { while(node && node.firstChild) node.removeChild(node.firstChild); };
   const money = n => new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:4}).format(Number(n)||0);
   const price = n => Number(n)>=100 ? money(n) : Number(n).toPrecision(7);
   const localDayKey = date => {
@@ -56,7 +58,7 @@
   }
   function renderCustomerTrades(trades){
     const box=$("customer-paper-history");if(!box)return;
-    box.replaceChildren();const heading=document.createElement("h4");heading.textContent="Your trade history";box.appendChild(heading);
+    clearNode(box);const heading=document.createElement("h4");heading.textContent="Your trade history";box.appendChild(heading);
     if(!trades?.length){const p=document.createElement("p");p.className="notice";p.textContent="No personal paper trades yet. A scan does not guarantee a trade.";box.appendChild(p);return;}
     const table=document.createElement("div");table.className="table-wrap";const t=document.createElement("table");
     const thead=document.createElement("thead"),hr=document.createElement("tr");
@@ -69,7 +71,7 @@
   }
   function renderDailyEarnings(trades){
     const box=$("daily-earnings-history");if(!box)return;
-    box.replaceChildren();
+    clearNode(box);
     const heading=document.createElement("h4");heading.textContent="Daily earnings history (Nigeria time)";box.appendChild(heading);
     const days=new Map();
     for(const trade of (Array.isArray(trades)?trades:[])){
@@ -144,7 +146,7 @@
   function readManualScanHistory(){try{return JSON.parse(localStorage.getItem("icha_manual_scan_history")||"[]").slice(0,20);}catch(_){return [];}}
   function renderManualScanHistory(){
     const box=$("manual-scan-history-list");if(!box)return;
-    const history=readManualScanHistory();box.replaceChildren();
+    const history=readManualScanHistory();clearNode(box);
     if(!history.length){const p=document.createElement("p");p.className="notice";p.textContent="No manual scans recorded yet. Run a scan above to start your history.";box.appendChild(p);return;}
     const table=document.createElement("table"),head=document.createElement("thead"),hr=document.createElement("tr");
     ["DATE / TIME","SCAN TYPE","PAIRS CHECKED","EXCHANGES ONLINE","$1+ ESTIMATES","BEST EST. NET","RESULT"].forEach(v=>{const th=document.createElement("th");th.textContent=v;hr.appendChild(th);});
