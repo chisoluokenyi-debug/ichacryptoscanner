@@ -368,7 +368,7 @@ async function persistPaperAccount() {
     const response = await fetch(SUPABASE_URL + "/rest/v1/paper_account_state?on_conflict=id", {
       method:"POST",
       headers:supabaseHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),
-      body:JSON.stringify({id:"primary",state:{account:paperAccount,auto:{enabled:!!paperAuto?.enabled,autoStartBlocked:!!paperAuto?.autoStartBlocked}},updated_at:new Date().toISOString()})
+      body:JSON.stringify({id:"primary",state:{account:paperAccount,auto:{enabled:!!paperAuto?.enabled,autoStartBlocked:!!paperAuto?.autoStartBlocked,scans:Number(paperAuto?.scans)||0,scannedPairs:Number(paperAuto?.scannedPairs)||0,scanErrors:Number(paperAuto?.scanErrors)||0,lastScanAt:paperAuto?.lastScanAt||null,lastTrade:paperAuto?.lastTrade||null,lastError:paperAuto?.lastError||null,opportunities:Array.isArray(paperAuto?.opportunities)?paperAuto.opportunities:[]}},updated_at:new Date().toISOString()})
     });
     if (!response.ok) {
       const detail = (await response.text()).slice(0,500);
@@ -411,6 +411,15 @@ async function restorePaperAccount() {
       const savedAuto = rows[0].state?.auto;
       paperAuto.enabled = savedAuto?.enabled === true;
       paperAuto.autoStartBlocked = savedAuto?.autoStartBlocked === true;
+      // Keep owner scan counters and last-cycle diagnostics durable across Render restarts.
+      paperAuto.scans = Math.max(0, Number(savedAuto?.scans) || 0);
+      paperAuto.scannedPairs = Math.max(0, Number(savedAuto?.scannedPairs) || 0);
+      paperAuto.scanErrors = Math.max(0, Number(savedAuto?.scanErrors) || 0);
+      paperAuto.lastScanAt = savedAuto?.lastScanAt || null;
+      paperAuto.lastTrade = savedAuto?.lastTrade || null;
+      paperAuto.lastError = savedAuto?.lastError || null;
+      paperAuto.opportunities = Array.isArray(savedAuto?.opportunities) ? savedAuto.opportunities : [];
+      paperAuto.running = false;
       paperAuto.lastBtcMidByExchange = {};
       console.log("Restored paper account and "+account.trades.length+" recorded trade(s) from Supabase."+(paperAuto.enabled?" Automatic paper scanning will resume after fresh market checks.":""));
       if (paperAuto.enabled) setTimeout(() => runAutomaticCycle(), 0);
