@@ -1088,6 +1088,7 @@ function customerPaperSnapshot(row) {
     realizedProfit,realizedLoss,closedTradesCount:trades.length,totalEquity:equity,totalPnl,
     unrealizedPnl:totalPnl===null?null:totalPnl-netRealizedPnl,dailyMarkToMarketPnl,
     trades,startedAt:a.startedAt||null,dailyRisk:a.dailyRisk||null,accountRisk:a.accountRisk||null,
+    markToMarketUpdatedAt:a.markToMarketUpdatedAt||a.dailyRisk?.updatedAt||null,
     executionDiagnostics:row?.scanner_state?.executionDiagnostics||null,
     scannerState:row?.scanner_state||{},minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,
     intervalSeconds:AUTO_SCAN_INTERVAL_MS/1000,executionSymbol:"FUNDED_PAIRS_ONLY",fundedPairCount:Object.keys(a.holdings||{}).length,scannedPairCount:PAIRS.length,executionPairs:Object.keys(a.holdings||{}),
@@ -1401,12 +1402,53 @@ const customerPaperStartupTimer=setTimeout(()=>{
 },15000);
 customerPaperStartupTimer.unref?.();
 app.get("/api/customer/paper-summary",customerAuth,async(req,res)=>{
+  const uid=req.customer.id;
   try{
-    const row=await customerPaperGet(req.customer.id);
-    res.set("Cache-Control","no-store").json(row?customerPaperSnapshot(row):{
-      initialized:false,mode:"CUSTOMER PAPER ONLY",personalAccountReady:false,scannerEnabled:false,scannerStopped:true,
-      message:"Choose a virtual starting balance of at least $50 USDT to create your private paper account.",
-      minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,note:"No deposits or real exchange orders."});
+    let row=await customerPaperGet(uid);
+    if(!row){
+      return res.set("Cache-Control","no-store").json({
+        initialized:false,mode:"CUSTOMER PAPER ONLY",personalAccountReady:false,scannerEnabled:false,scannerStopped:true,
+        message:"Choose a virtual starting balance of at least $50 USDT to create your private paper account.",
+        minimumStartingCapitalUsdt:PAPER_MIN_START_CAPITAL_USDT,note:"No deposits or real exchange orders."});
+    }
+    // Never race a live scanner cycle while refreshing marks. In that case return
+    // the last durable snapshot and label it as such instead of inventing fresh P&L.
+    if(customerPaperLocks.has(uid)){
+      const snapshot=customerPaperSnapshot(row);
+      snapshot.markToMarketFresh=false;
+      snapshot.markToMarketStatus="A paper scan is in progress. Showing the last saved valuation.";
+      return res.set("Cache-Control","no-store").json(snapshot);
+    }
+    customerPaperLocks.add(uid);
+    try{
+      const account=row.account||{};
+      const symbols=[...new Set(Object.entries(account.holdings||{})
+        .filter(([,venues])=>Object.values(venues||{}).some(q=>Number(q)>0))
+        .map(([symbol])=>symbol))];
+      const marks=await pool(symbols,4,async symbol=>{
+        const result=await getPaperMarkets(symbol);
+        return {symbol,markets:result.markets||[],errors:result.errors||[]};
+      });
+      const risk=customerPaperRisk(account,marks);
+      account.markToMarketUpdatedAt=new Date().toISOString();
+      row.account=account;
+      if(risk.stopped){
+        row.scanner_enabled=false;row.scanner_stopped=true;
+        row.scanner_state={...(row.scanner_state||{}),lastError:risk.reason,stoppedAt:row.scanner_state?.stoppedAt||new Date().toISOString()};
+      }
+      row=await customerPaperSave(uid,row);
+      const snapshot=customerPaperSnapshot(row);
+      snapshot.markToMarketFresh=true;
+      snapshot.markToMarketStatus="Valued using the latest available exchange bids.";
+      return res.set("Cache-Control","no-store").json(snapshot);
+    }catch(markError){
+      const snapshot=customerPaperSnapshot(row);
+      snapshot.markToMarketFresh=false;
+      snapshot.markToMarketStatus="Latest quote refresh failed. Showing the last saved valuation: "+(markError.message||"market data unavailable");
+      return res.set("Cache-Control","no-store").json(snapshot);
+    }finally{
+      customerPaperLocks.delete(uid);
+    }
   }catch(e){res.status(503).json({error:e.message||"Could not load your paper account."});}
 });
 app.post("/api/customer/paper/start",customerAuth,async(req,res)=>{
